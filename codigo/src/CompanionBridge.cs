@@ -1180,17 +1180,53 @@ namespace OfflineCompanionsAI
             return type == ItemDrop.ItemData.ItemType.Ammo || type == ItemDrop.ItemData.ItemType.AmmoNonEquipable;
         }
 
-        /// <summary>Su arco o ballesta en condiciones de usarse, o null. Una caña de pescar también usa cebo, pero no es un arma.</summary>
-        private static ItemDrop.ItemData Launcher(Inventory inventory)
+        /// <summary>Un arco o ballesta en condiciones de usarse. Una caña de pescar también usa cebo, pero no es un arma.</summary>
+        private static bool IsLauncher(ItemDrop.ItemData item)
         {
+            if (item == null || IsAmmo(item) || string.IsNullOrEmpty(item.m_shared.m_ammoType)) return false;
+            if (item.m_shared.m_animationState == ItemDrop.ItemData.AnimationState.FishingRod) return false;
+            return !item.m_shared.m_useDurability || item.m_durability > 0f;
+        }
+
+        /// <summary>
+        /// Con qué dispara, o null si no lleva nada: el de la mano si le queda munición, si no otro que sí la tenga, como
+        /// hace el combate al elegir arma. Solo si ninguno tiene la suya, el de la mano o el primero. Con un arco con
+        /// flechas y una ballesta sin virotes en la mochila no le falta nada.
+        /// </summary>
+        private static ItemDrop.ItemData Launcher(Inventory inventory, Humanoid holder)
+        {
+            ItemDrop.ItemData held = holder != null ? holder.GetCurrentWeapon() : null;
+            if (!IsLauncher(held)) held = null;
+            if (held != null && AmmoCount(inventory, held.m_shared.m_ammoType) > 0) return held;
+            ItemDrop.ItemData first = null;
             foreach (ItemDrop.ItemData item in inventory.GetAllItems())
             {
-                if (IsAmmo(item) || string.IsNullOrEmpty(item.m_shared.m_ammoType)) continue;
-                if (item.m_shared.m_animationState == ItemDrop.ItemData.AnimationState.FishingRod) continue;
-                if (!item.m_shared.m_useDurability || item.m_durability > 0f) return item;
+                if (!IsLauncher(item)) continue;
+                if (AmmoCount(inventory, item.m_shared.m_ammoType) > 0) return item;
+                if (first == null) first = item;
             }
-            return null;
+            return held ?? first;
         }
+
+        private static ItemDrop.ItemData LauncherOf(Component companion, out Inventory inventory)
+        {
+            Humanoid humanoid = companion.GetComponent<Humanoid>();
+            inventory = humanoid != null ? humanoid.GetInventory() : null;
+            return inventory != null ? Launcher(inventory, humanoid) : null;
+        }
+
+        /// <summary>La munición que lleva, para el registro: "tipo x cantidad", o "ninguna".</summary>
+        private static string AmmoCarried(Inventory inventory)
+        {
+            var parts = new List<string>();
+            foreach (ItemDrop.ItemData item in inventory.GetAllItems())
+            {
+                if (IsAmmo(item)) parts.Add(item.m_shared.m_name + " (" + item.m_shared.m_ammoType + ") x" + item.m_stack);
+            }
+            return parts.Count == 0 ? "ninguna" : string.Join(", ", parts);
+        }
+
+        private static readonly Dictionary<int, float> _ammoLoggedAt = new Dictionary<int, float>();
 
         private static int AmmoCount(Inventory inventory, string ammoType)
         {
@@ -1215,29 +1251,28 @@ namespace OfflineCompanionsAI
 
         private static string AmmoWord(string ammoType)
         {
-            return ammoType == "bolt" ? ModLang.Pick("virotes", "bolts", "болты") : ModLang.Pick("flechas", "arrows", "стрелы");
+            // El juego los llama $ammo_arrows y $ammo_bolts.
+            bool bolts = ammoType != null && ammoType.IndexOf("bolt", StringComparison.OrdinalIgnoreCase) >= 0;
+            return bolts ? ModLang.Pick("virotes", "bolts", "болты") : ModLang.Pick("flechas", "arrows", "стрелы");
         }
 
         /// <summary>El tipo de munición que necesita y no tiene, o null si no le falta.</summary>
         public static string MissingAmmoType(Component companion)
         {
-            Inventory inventory = companion.GetComponent<Humanoid>()?.GetInventory();
-            ItemDrop.ItemData launcher = inventory != null ? Launcher(inventory) : null;
+            ItemDrop.ItemData launcher = LauncherOf(companion, out Inventory inventory);
             return launcher != null && AmmoCount(inventory, launcher.m_shared.m_ammoType) == 0 ? launcher.m_shared.m_ammoType : null;
         }
 
         /// <summary>El tipo de munición de lo que lleva, o null si no lleva nada que la use.</summary>
         public static string LauncherAmmoType(Component companion)
         {
-            Inventory inventory = companion.GetComponent<Humanoid>()?.GetInventory();
-            return inventory != null ? Launcher(inventory)?.m_shared.m_ammoType : null;
+            return LauncherOf(companion, out Inventory _)?.m_shared.m_ammoType;
         }
 
         /// <summary>Para la IA: con qué dispara, y si le queda con qué. Nada si no lleva un arma a distancia.</summary>
         public static string RangedSummary(Component companion)
         {
-            Inventory inventory = companion.GetComponent<Humanoid>()?.GetInventory();
-            ItemDrop.ItemData launcher = inventory != null ? Launcher(inventory) : null;
+            ItemDrop.ItemData launcher = LauncherOf(companion, out Inventory inventory);
             if (launcher == null) return null;
             string name = Localization.instance != null ? Localization.instance.Localize(launcher.m_shared.m_name) : launcher.m_shared.m_name;
             int ammo = AmmoCount(inventory, launcher.m_shared.m_ammoType);
@@ -1331,7 +1366,14 @@ namespace OfflineCompanionsAI
             string ammoType = MissingAmmoType(companion);
             if (ammoType != null)
             {
-                string launcher = Localization.instance != null ? Localization.instance.Localize(Launcher(inventory).m_shared.m_name) : Launcher(inventory).m_shared.m_name;
+                ItemDrop.ItemData empty = Launcher(inventory, companion.GetComponent<Humanoid>());
+                string launcher = Localization.instance != null ? Localization.instance.Localize(empty.m_shared.m_name) : empty.m_shared.m_name;
+                int key = companion.GetInstanceID();
+                if (!_ammoLoggedAt.TryGetValue(key, out float logged) || Time.time - logged > 300f)
+                {
+                    _ammoLoggedAt[key] = Time.time;
+                    Plugin.Log.LogInfo("[Equipo] " + Name(companion) + ": " + empty.m_shared.m_name + " sin munición (" + ammoType + "); lleva: " + AmmoCarried(inventory));
+                }
                 bool inChest = FindChestWithAmmo(companion, ammoType, 1, out Dictionary<string, int> _) != null;
                 needs.Add(new KeyValuePair<string, string>("ammo", GearCheck.AmmoNeed(launcher, AmmoWord(ammoType), inChest, HasMelee(inventory))));
             }

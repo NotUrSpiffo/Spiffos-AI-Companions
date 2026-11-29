@@ -22,7 +22,7 @@ namespace OfflineCompanionsAI
         public const string PluginGuid = "OfflineCompanionsAI";
 #endif
         public const string PluginName = "Spiffo's Valheim AI Companions";
-        public const string PluginVersion = "0.27.4";
+        public const string PluginVersion = "0.27.5";
 
         private const float EmoteCooldown = 10f;
 
@@ -900,7 +900,7 @@ namespace OfflineCompanionsAI
 
             string name = CompanionBridge.Name(target);
             string id = CompanionBridge.PermanentId(target);
-            List<string> needs = CompanionBridge.UnmetNeeds(target).ConvertAll(need => need.Value);
+            List<string> needs = _settings.ReactNeeds.Value ? CompanionBridge.UnmetNeeds(target).ConvertAll(need => need.Value) : new List<string>();
             InitiativeHistory history = HistoryOf(id);
             InitiativeFacts facts = CompanionBridge.Facts(target, player);
             string context = Initiative.Context(facts);

@@ -605,7 +605,7 @@ public class CompanionTalk : MonoBehaviour
 		Inventory inventory = _humanoid.GetInventory();
 		if (inventory != null)
 		{
-			return inventory.GetTotalWeight() >= 298f;
+			return inventory.GetTotalWeight() >= CompanionTierData.CarryLimit(_humanoid) - 2f;
 		}
 		return false;
 	}

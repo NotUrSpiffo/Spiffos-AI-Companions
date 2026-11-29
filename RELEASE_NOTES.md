@@ -1,10 +1,30 @@
-# Spiffo's Valheim AI Companions 0.27.4
+# Spiffo's Valheim AI Companions 0.27.5
 AI-powered companion conversation, natural-language orders and long-term memory
 for Valheim, with English/Spanish/Russian language selection and Offline Companions
 Reborn 1.5.8 integrated.
 
 Requires Valheim, BepInEx and an AI service. Voice input requires the Player2 app.
 See the included README for installation and configuration.
+
+## Fixes in 0.27.5
+- Ammo warnings: a companion could keep saying it was out of arrows while
+  carrying plenty. It checked the first bow or crossbow in its pack instead
+  of the one it shoots with, so a spare crossbow without bolts was enough,
+  and bolts were always called arrows. It now checks the weapon in its
+  hands and every other bow or crossbow it carries, as combat does, and
+  only asks for ammo when none of them has any. When hunting it takes the
+  best bow that has arrows for it. The log names the weapon and the ammo
+  carried ([Equipo] ... sin munición).
+- Weight: the "my pack is heavy" chatter, and the AI's "pack is full"
+  note, started at a weight of 298 whatever the companion's real limit, so
+  with a Megingjord or a higher MaxCarryWeight it complained far too early.
+  Both now use the companion's carry limit.
+- Reacciones > Needs = false now also keeps needs out of what the AI is
+  told when it speaks on its own initiative.
+- Containers that are part of a bigger piece, like the Storage of
+  Therzie's Armory: companions did not take anything out of them, ore for
+  the smelter for example. They now use them like any other chest. The log
+  says why a container is skipped ([Chests] Not using ...).
 
 ## Fixes in 0.27.4
 - Reviving by name: you can now ask in chat ("revive Roxy", "Darkness,

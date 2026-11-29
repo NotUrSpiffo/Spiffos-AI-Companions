@@ -487,7 +487,7 @@ public static class MHR_ToolKeeper
 				{
 					continue;
 				}
-				ItemDrop.ItemData itemData3 = BestInInventory(inventory, num2, itemData2);
+				ItemDrop.ItemData itemData3 = ((num2 == 3) ? BestLauncher(inventory) : BestInInventory(inventory, num2, itemData2));
 				if (itemData3 != null)
 				{
 					if (num2 == 3 || num2 == 6)
@@ -512,7 +512,7 @@ public static class MHR_ToolKeeper
 						value.WaitKind = num2;
 						if (CompanionsPlugin.LogNormal)
 						{
-							Log(((itemData4 != null) ? ("\"" + itemData4.m_shared.m_name + "\" broke") : ("Needs " + KindName(num2))) + " and home is too far - following until we're back");
+							Log(((itemData4 != null) ? ("\"" + itemData4.m_shared.m_name + "\" broke") : ("Needs " + NeedText(num2, itemData2))) + " and home is too far - following until we're back");
 						}
 						if (now >= value.NextWaitSpeak)
 						{
@@ -570,7 +570,7 @@ public static class MHR_ToolKeeper
 						{
 							if (CompanionsPlugin.LogNormal)
 							{
-								Log("Needs " + KindName(num2) + " for this job and couldn't find one in nearby chests");
+								Log("Needs " + NeedText(num2, itemData2) + " for this job and couldn't find one in nearby chests");
 							}
 							if (now >= value.NextSpeak)
 							{
@@ -777,7 +777,7 @@ public static class MHR_ToolKeeper
 			ItemDrop.ItemData launcher;
 			if (st.Kind == 4)
 			{
-				launcher = BestInInventory(inv, 3, null);
+				launcher = BestLauncher(inv);
 			}
 			else
 			{
@@ -1519,6 +1519,37 @@ public static class MHR_ToolKeeper
 			}
 		}
 		return result;
+	}
+
+	// El arco para cazar: el mejor que tenga su munición, como el combate; si ninguno la tiene, el mejor sin más.
+	private static ItemDrop.ItemData BestLauncher(Inventory inv)
+	{
+		ItemDrop.ItemData result = null;
+		float num = float.MinValue;
+		List<ItemDrop.ItemData> allItems = inv.GetAllItems();
+		for (int i = 0; i < allItems.Count; i++)
+		{
+			ItemDrop.ItemData itemData = allItems[i];
+			if (IsKind(itemData, 3, null) && (!itemData.m_shared.m_useDurability || !(itemData.m_durability <= 0f)) && BestIn(inv, 4, itemData) != null)
+			{
+				float num2 = Score(itemData, 3);
+				if (num2 > num)
+				{
+					num = num2;
+					result = itemData;
+				}
+			}
+		}
+		return result ?? BestIn(inv, 3, null);
+	}
+
+	private static string NeedText(int kind, ItemDrop.ItemData launcher)
+	{
+		if (kind == 4 && launcher != null)
+		{
+			return KindName(kind) + " for \"" + launcher.m_shared.m_name + "\" (" + launcher.m_shared.m_ammoType + ")";
+		}
+		return KindName(kind);
 	}
 
 	private static ItemDrop.ItemData BestInInventory(Inventory inv, int kind, ItemDrop.ItemData launcher)

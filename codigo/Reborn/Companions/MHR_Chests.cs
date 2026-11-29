@@ -51,17 +51,21 @@ public static class MHR_Chests
 		{
 			return false;
 		}
-		if (c.GetComponent<Piece>() == null)
+		Piece piece = PieceOf(c);
+		if (piece == null)
 		{
+			Rejected(c, "it is not part of a building piece");
 			return false;
 		}
-		if (!c.GetComponent<Piece>().IsPlacedByPlayer())
+		if (!piece.IsPlacedByPlayer())
 		{
+			Rejected(c, "it was not built by a player");
 			return false;
 		}
-		ZNetView component = c.GetComponent<ZNetView>();
+		ZNetView component = NetOf(c);
 		if (component == null || !component.IsValid())
 		{
+			Rejected(c, "it has no network object");
 			return false;
 		}
 		if (Busy(c))
@@ -74,13 +78,64 @@ public static class MHR_Chests
 		}
 		if (c.m_privacy == Container.PrivacySetting.Private)
 		{
-			Piece component2 = c.GetComponent<Piece>();
-			if (component2 == null || component2.GetCreator() != MHR_Owner.CreatorId(who))
+			if (piece.GetCreator() != MHR_Owner.CreatorId(who))
 			{
 				return false;
 			}
 		}
 		return true;
+	}
+
+	// Un cofre que forma parte de otra pieza (el almacén de la armería de Therzie, por ejemplo) está en un objeto hijo:
+	// la pieza y su red están en el objeto raíz, como hace el propio Container con m_rootObjectOverride.
+	public static ZNetView NetOf(Container c)
+	{
+		if (c == null)
+		{
+			return null;
+		}
+		if (c.m_rootObjectOverride != null)
+		{
+			return c.m_rootObjectOverride;
+		}
+		ZNetView component = c.GetComponent<ZNetView>();
+		if (component != null)
+		{
+			return component;
+		}
+		return c.GetComponentInParent<ZNetView>();
+	}
+
+	public static Piece PieceOf(Container c)
+	{
+		if (c == null)
+		{
+			return null;
+		}
+		Piece component = c.GetComponent<Piece>();
+		if (component != null)
+		{
+			return component;
+		}
+		if (c.m_rootObjectOverride != null)
+		{
+			component = c.m_rootObjectOverride.GetComponent<Piece>();
+			if (component != null)
+			{
+				return component;
+			}
+		}
+		return c.GetComponentInParent<Piece>();
+	}
+
+	private static readonly HashSet<int> s_rejected = new HashSet<int>();
+
+	private static void Rejected(Container c, string why)
+	{
+		if (s_rejected.Count < 200 && s_rejected.Add(c.GetInstanceID()) && CompanionsPlugin.Log != null)
+		{
+			CompanionsPlugin.Log.LogInfo("[Chests] Not using \"" + c.m_name + "\" at " + c.transform.position.ToString("F0") + ": " + why);
+		}
 	}
 
 	public static bool InUse(Container c)
@@ -93,7 +148,7 @@ public static class MHR_Chests
 		{
 			return true;
 		}
-		ZNetView component = c.GetComponent<ZNetView>();
+		ZNetView component = NetOf(c);
 		if (component != null && component.IsValid() && !component.IsOwner())
 		{
 			return component.GetZDO().GetInt(ZDOVars.s_inUse) == 1;
@@ -143,7 +198,7 @@ public static class MHR_Chests
 
 	public static void Claim(Container c)
 	{
-		ZNetView zNetView = ((c != null) ? c.GetComponent<ZNetView>() : null);
+		ZNetView zNetView = NetOf(c);
 		if (zNetView != null && zNetView.IsValid() && !zNetView.IsOwner())
 		{
 			zNetView.ClaimOwnership();
@@ -160,7 +215,7 @@ public static class MHR_Chests
 		{
 			return false;
 		}
-		ZNetView component = c.GetComponent<ZNetView>();
+		ZNetView component = NetOf(c);
 		if (component == null || !component.IsValid())
 		{
 			return false;
@@ -175,7 +230,7 @@ public static class MHR_Chests
 	{
 		if (!(c == null) && !(Player.m_localPlayer == null))
 		{
-			ZNetView component = c.GetComponent<ZNetView>();
+			ZNetView component = NetOf(c);
 			if (!(component == null) && component.IsValid())
 			{
 				c.SetInUse(inUse: false);
