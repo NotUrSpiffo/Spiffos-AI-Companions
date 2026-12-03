@@ -1,21 +1,21 @@
-Base commit: a678925
-Plugin: 0.27.5
-DLL SHA256: c53b1ed9f0fd5d17bd2a9943af2b5f885f04644ec860f07d751ac25f1d5dc8de
-DLL bytes: 13531648
-ZIP SHA256: 8bf60a196edf3759146268b816b24a49420afa2ae1a6473a0479b387be296eec
-ZIP bytes: 11554146
+Base commit: 6736236
+Plugin: 0.28.0
+DLL SHA256: 61b483bd96ec39b6c71b2e1c3e4a814a690d92dbef50a07e1b523272c08dd16b
+DLL bytes: 13575680
+ZIP SHA256: c98bd1858e5607e37b7a29fb6f4204c58df0b4b8531bd8d38d69819835e57040
+ZIP bytes: 11572141
 
 Root entries:
-7db26c4198ea0329c8720cbdaad7d927a2b15ffaac14981fff68c91314aa55b8      2078  LEEME.txt
-72e6a163ea3ab50a74a310ae5f3532104ed78763c342ffdc5a596511ef9bb9e7      2064  README.txt
-c475f76bca94fa22a413fd9fc7dcb4a1941a5b05f3cce69856969fa50e270f64     14026  RELEASE_NOTES.txt
+0dfc33804b2db1cbb84e3a519b8c201377682861c94337d89dd9436d3d5d7da0      3077  LEEME.txt
+0c3c3ebf038c6bc9ac4de5f04b9f50813bdaa994daf65963fab4af13c755aaaf      3029  README.txt
+aa1833c73cc9358e44f8a5caccfcb13d2b43bcd2ad0d61613f50f3ac8f56c30d     15492  RELEASE_NOTES.txt
 5cb5abdb47d2f435d7ec28d5dc8db673d358b980d4cfd031fd4d6181d9c924dc    121293  configuration examples/Maddhattr.OfflineCompanionsReborn.cfg
-7b9dd536e89d370b8ab2d34df42ec9ba11dbdab17fb438b89027fa8ccce9a895       488  configuration examples/README.txt
-7ef96006c7706da025d3aaf9fcd7c700dbde836b5d47852e746390abfba5e7db     23503  configuration examples/SpiffoAiCompanions.cfg
+4c9b337b4451b2bc1563d302de675cfd2a08c681f2b1fd4412b33d617f1049f7       499  configuration examples/README.txt
+7554649aa73ba47861e79860ed1144972e5f7a88710758f583f093017916df30     25984  configuration examples/SpiffoAiCompanions.cfg
 3d5982650f62bd07222c8a4dc9646fdda30fa3ed3cd720b8ff2af209fffd817c     48136  install/BepInEx/plugins/OfflineCompanionsReborn/Translations/Russian.json
 2902f4a4e38734904b1e13f798bf66621b2985f03147b69d663f125a4d5d1b44     30124  install/BepInEx/plugins/OfflineCompanionsReborn/Translations/Spanish.json
 5e55e6c050f9ef399363260d65a332f083005b658a06f1c8f763236b86b4e727     10081  install/BepInEx/plugins/OfflineCompanionsReborn/Translations/speech/Russian.json
 a1999be9614199573ee86ee4723e6601d9fb127c05f6c39e850de42c1b8646e4      6165  install/BepInEx/plugins/OfflineCompanionsReborn/Translations/speech/Spanish.json
-c53b1ed9f0fd5d17bd2a9943af2b5f885f04644ec860f07d751ac25f1d5dc8de  13531648  install/BepInEx/plugins/SpiffoAiCompanions.dll
+61b483bd96ec39b6c71b2e1c3e4a814a690d92dbef50a07e1b523272c08dd16b  13575680  install/BepInEx/plugins/SpiffoAiCompanions.dll
 d6596225604d1d86e9205fe61e823b7a38005a572ba485da2b4e8b6e4464660d      1189  licenses/Offline-Companions-Reborn-MIT.txt
-1498ba7de88c31f6c702b36f47b01379dc12193b6fce06c0fdf0efd1cee539a0      1080  licenses/THIRD_PARTY_NOTICES.txt
+73c27e923e716f4c7a99d0d14be7a22e7b886c99ff223f1696fb97c0e64f0971      1080  licenses/THIRD_PARTY_NOTICES.txt
