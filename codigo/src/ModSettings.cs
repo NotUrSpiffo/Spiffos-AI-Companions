@@ -31,6 +31,18 @@ namespace OfflineCompanionsAI
         public readonly ConfigEntry<KeyCode> VoiceKey;
         public readonly ConfigEntry<int> VoiceMaxSeconds;
         public readonly ConfigEntry<string> VoiceBaseUrl;
+        public readonly ConfigEntry<bool> TtsEnabled;
+        public readonly ConfigEntry<TtsProvider> TtsProvider;
+        public readonly ConfigEntry<string> TtsBaseUrl;
+        public readonly ConfigEntry<string> TtsApiKey;
+        public readonly ConfigEntry<string> TtsModel;
+        public readonly ConfigEntry<string> TtsVoice;
+        public readonly ConfigEntry<float> TtsSpeed;
+        public readonly ConfigEntry<float> TtsVolume;
+        public readonly ConfigEntry<bool> TtsSpatialAudio;
+        public readonly ConfigEntry<bool> TtsPlayer2PlayInApp;
+        public readonly ConfigEntry<int> TtsTimeoutSeconds;
+        public readonly ConfigEntry<bool> TtsSpeakShared;
         public readonly ConfigEntry<bool> MemoryEnabled;
         public readonly ConfigEntry<bool> SummarizeMemory;
         public readonly ConfigEntry<bool> ReactionsEnabled;
@@ -121,6 +133,19 @@ namespace OfflineCompanionsAI
             VoiceKey = cfg.Bind("Voz", "VoiceKey", KeyCode.H, "Hold to speak and release to send.");
             VoiceMaxSeconds = cfg.Bind("Voz", "MaxSeconds", 15, new ConfigDescription("Maximum duration of each voice message.", new AcceptableValueRange<int>(VoiceProtocol.MinTimeout, VoiceProtocol.MaxTimeout)));
             VoiceBaseUrl = cfg.Bind("Voz", "BaseUrl", "http://localhost:4315/v1", "Address of the local Player2 app.");
+
+            TtsEnabled = cfg.Bind("TTS", "Enabled", false, "Speaks companion replies aloud using Text-to-Speech. Works independently of [IA] Provider: use Player2, an external API, a local model server, or Windows voices. Toggle in-game with /tts.");
+            TtsProvider = cfg.Bind("TTS", "Provider", OfflineCompanionsAI.TtsProvider.Player2, "TTS voice backend, independent of the chat LLM: Player2 (Player2 app), OpenAI (OpenAI or compatible TTS API), ElevenLabs (ElevenLabs API), Local (Kokoro-FastAPI, OpenedAI Speech, Piper HTTP, AllTalk, XTTS, LocalAI), or Windows (built-in Windows voices).");
+            TtsBaseUrl = cfg.Bind("TTS", "BaseUrl", "", "Optional TTS API base URL. Empty uses the provider default (Player2: http://localhost:4315/v1, OpenAI: https://api.openai.com/v1, ElevenLabs: https://api.elevenlabs.io/v1, Local: http://localhost:8880/v1). You can also pass a full endpoint URL.");
+            TtsApiKey = cfg.Bind("TTS", "ApiKey", "", "API key for TTS when using OpenAI, ElevenLabs, or a protected custom endpoint. Independent of [IA] ApiKey and stored unencrypted in this file.");
+            TtsModel = cfg.Bind("TTS", "Model", "", "TTS model name. Empty uses provider defaults (OpenAI: gpt-4o-mini-tts, ElevenLabs: eleven_multilingual_v2, Local: kokoro).");
+            TtsVoice = cfg.Bind("TTS", "Voice", "", "Default TTS voice ID or name when a companion has no custom voice set in the Character Editor. Empty picks one automatically.");
+            TtsSpeed = cfg.Bind("TTS", "Speed", 1.0f, new ConfigDescription("Speech speed multiplier.", new AcceptableValueRange<float>(TtsProtocol.MinSpeed, TtsProtocol.MaxSpeed)));
+            TtsVolume = cfg.Bind("TTS", "Volume", 0.85f, new ConfigDescription("Playback volume in Valheim when audio is played in-game.", new AcceptableValueRange<float>(0f, 1f)));
+            TtsSpatialAudio = cfg.Bind("TTS", "SpatialAudio", true, "Play companion voices in 3D from their position in the world. Off plays flat 2D audio.");
+            TtsPlayer2PlayInApp = cfg.Bind("TTS", "Player2PlayInApp", false, "For Player2 TTS: if true, lets the Player2 desktop app play audio directly instead of streaming it into Valheim's 3D audio.");
+            TtsTimeoutSeconds = cfg.Bind("TTS", "TimeoutSeconds", 20, new ConfigDescription("Seconds to wait for TTS synthesis before giving up.", new AcceptableValueRange<int>(5, 120)));
+            TtsSpeakShared = cfg.Bind("TTS", "SpeakOtherPlayersCompanions", false, "Also speak lines heard from another player's companions in multiplayer (requires ShareSpeech).");
             MemoryEnabled = cfg.Bind("Memoria", "Enabled", true, "Saves conversations between sessions, unencrypted, in the mod's config folder.");
             SummarizeMemory = cfg.Bind("Memoria", "Summarize", true, "Summarizes older messages with the AI to remember them long-term. Each summary is a request and spends balance.");
             ReactionsEnabled = cfg.Bind("Reacciones", "Enabled", true, "The companion comments on their own about what happens. Each comment is an AI request and spends balance.");

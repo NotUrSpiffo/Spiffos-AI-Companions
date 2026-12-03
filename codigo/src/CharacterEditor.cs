@@ -16,6 +16,13 @@ namespace OfflineCompanionsAI
         /// <summary>Callback opcional para cambiar el idioma del mod desde el editor y guardarlo en la configuración.</summary>
         public static Action<ModLanguage> OnLanguageChanged;
 
+        public static Func<bool> GetTtsEnabled;
+        public static Action<bool> SetTtsEnabled;
+        public static Func<TtsProvider> GetTtsProvider;
+        public static Action<TtsProvider> SetTtsProvider;
+        public static Action<Component, string, string> OnTestVoice;
+        public static Func<IList<TtsVoiceInfo>> GetAvailableVoices;
+
         /// <summary>Evita que la misma pulsación de Esc que cierra el editor abra el menú del juego.</summary>
         internal static int BlockMenuUntilFrame { get; private set; }
 
@@ -37,6 +44,7 @@ namespace OfflineCompanionsAI
         private Vector2 _scroll;
         private GUIStyle _label;
         private GUIStyle _area;
+        private GUIStyle _field;
         private GUIStyle _button;
 
         /// <summary>El compañero espera mientras se edita, salvo que esté en peligro.</summary>
@@ -125,6 +133,7 @@ namespace OfflineCompanionsAI
             if (_label != null) return;
             _label = new GUIStyle(GUI.skin.label) { fontSize = 20, fontStyle = FontStyle.Bold, wordWrap = true };
             _area = new GUIStyle(GUI.skin.textArea) { fontSize = 18, wordWrap = true };
+            _field = new GUIStyle(GUI.skin.textField) { fontSize = 18 };
             _button = new GUIStyle(GUI.skin.button) { fontSize = 20 };
         }
 
@@ -132,6 +141,7 @@ namespace OfflineCompanionsAI
         {
             _scroll = GUILayout.BeginScrollView(_scroll);
             DrawLanguageSelector();
+            DrawTtsSelector();
             string emptyHint = _emptyHintProvider != null ? _emptyHintProvider() : _emptyHint;
             _edit.Instructions = Field(
                 ModLang.Pick("Instrucciones", "Instructions", "Инструкции"),
@@ -140,6 +150,7 @@ namespace OfflineCompanionsAI
                 170f);
             DrawPresets();
             DrawInclination();
+            DrawVoiceField();
             _edit.Lore = Field(
                 ModLang.Pick("Historia", "Backstory", "Предыстория"),
                 ModLang.Pick("Su pasado, su familia, sus motivos...", "Their past, family, motives...", "Прошлое, семья, мотивы..."),
@@ -231,6 +242,80 @@ namespace OfflineCompanionsAI
             ModLang.Current = lang;
             Companions.ModLocalization.Refresh();
             OnLanguageChanged?.Invoke(lang);
+        }
+
+        private void DrawTtsSelector()
+        {
+            if (GetTtsEnabled == null || GetTtsProvider == null) return;
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(ModLang.Pick("Voz TTS:", "TTS Voice:", "Озвучка TTS:"), _label, GUILayout.Width(170f));
+            bool enabled = GetTtsEnabled();
+            string toggleLabel = enabled
+                ? ModLang.Pick("Activada", "On", "Вкл")
+                : ModLang.Pick("Desactivada", "Off", "Выкл");
+            bool nextEnabled = GUILayout.Toggle(enabled, toggleLabel, _button, GUILayout.Width(120f));
+            if (nextEnabled != enabled) SetTtsEnabled?.Invoke(nextEnabled);
+
+            TtsProvider current = GetTtsProvider();
+            DrawTtsProviderButton(current, TtsProvider.Player2, "Player2", 100f);
+            DrawTtsProviderButton(current, TtsProvider.OpenAI, "OpenAI", 100f);
+            DrawTtsProviderButton(current, TtsProvider.ElevenLabs, "ElevenLabs", 120f);
+            DrawTtsProviderButton(current, TtsProvider.Local, ModLang.Pick("Local", "Local", "Локал."), 100f);
+            DrawTtsProviderButton(current, TtsProvider.Windows, "Windows", 110f);
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+            GUILayout.Space(8f);
+        }
+
+        private void DrawTtsProviderButton(TtsProvider current, TtsProvider target, string label, float width)
+        {
+            if (GUILayout.Toggle(current == target, label, _button, GUILayout.Width(width)) && current != target)
+            {
+                SetTtsProvider?.Invoke(target);
+            }
+        }
+
+        private void DrawVoiceField()
+        {
+            GUILayout.Label(ModLang.Pick("Voz del personaje (TTS)", "Character Voice (TTS)", "Голос персонажа (TTS)"), _label);
+            GUILayout.Label(ModLang.Pick(
+                "ID o nombre de voz para este compañero. Vacío: usa la voz global o elige una automáticamente.",
+                "Voice ID or name for this companion. Leave empty to use the global setting or automatic selection.",
+                "ID или имя голоса для этого спутника. Если пусто — используется общий голос или автовыбор."));
+            GUILayout.BeginHorizontal();
+            _edit.Voice = GUILayout.TextField(_edit.Voice ?? "", 160, _field, GUILayout.Height(36f), GUILayout.ExpandWidth(true));
+            IList<TtsVoiceInfo> catalog = GetAvailableVoices?.Invoke();
+            if (catalog != null && catalog.Count > 0)
+            {
+                if (GUILayout.Button(ModLang.Pick("Cambiar voz", "Next Voice", "Сменить голос"), _button, GUILayout.Width(155f), GUILayout.Height(36f)))
+                {
+                    CycleCatalogVoice(catalog);
+                }
+            }
+            if (GUILayout.Button(ModLang.Pick("Probar voz", "Test Voice", "Проверить"), _button, GUILayout.Width(145f), GUILayout.Height(36f)))
+            {
+                OnTestVoice?.Invoke(_editing, _companionName, _edit.Voice);
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.Space(10f);
+        }
+
+        private void CycleCatalogVoice(IList<TtsVoiceInfo> catalog)
+        {
+            string current = (_edit.Voice ?? "").Trim();
+            int index = -1;
+            for (int i = 0; i < catalog.Count; i++)
+            {
+                TtsVoiceInfo v = catalog[i];
+                if (string.Equals(v.Id, current, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(v.Name, current, StringComparison.OrdinalIgnoreCase))
+                {
+                    index = i;
+                    break;
+                }
+            }
+            int next = (index + 1) % catalog.Count;
+            _edit.Voice = catalog[next].Id;
         }
 
         /// <summary>Solo con las instrucciones vacías: un clic de más no debe borrar una ficha escrita a mano.</summary>

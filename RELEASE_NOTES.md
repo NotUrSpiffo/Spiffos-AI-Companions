@@ -1,10 +1,28 @@
-# Spiffo's Valheim AI Companions 0.27.5
+# Spiffo's Valheim AI Companions 0.28.0
 AI-powered companion conversation, natural-language orders and long-term memory
-for Valheim, with English/Spanish/Russian language selection and Offline Companions
-Reborn 1.5.8 integrated.
+for Valheim, with English/Spanish/Russian language selection, Text-to-Speech (TTS)
+voices, and Offline Companions Reborn 1.5.8 integrated.
 
 Requires Valheim, BepInEx and an AI service. Voice input requires the Player2 app.
-See the included README for installation and configuration.
+See the included README for installation, updating, and configuration.
+
+## Text-to-Speech (0.28.0)
+- Independent TTS engine: companions can now speak their replies out loud
+  using a TTS backend completely independent from [IA] Provider (dialog/actions):
+  Player2, OpenAI (or compatible APIs), ElevenLabs, Local TTS servers
+  (Kokoro-FastAPI, OpenedAI Speech, Piper HTTP, AllTalk, XTTS, LocalAI), or
+  built-in offline Windows voices.
+- In-game 3D spatial audio & playback: plays WAV, MP3, and OGG audio from
+  the companion's position in the world (or 2D when SpatialAudio = false, or
+  inside Player2 app with Player2PlayInApp = true).
+- Per-companion voice selection: Character Editor (Shift+Y) now lets you
+  toggle TTS, switch TTS providers, set a custom Voice ID/name per companion,
+  and click "Test Voice" without resetting conversation history.
+- /tts command (/voz in Spanish, /озвучка in Russian): toggle TTS, switch
+  providers (/tts local, /tts openai, /tts player2, /tts windows, /tts elevenlabs),
+  set global voice (/tts voice <id>), or test (/tts test).
+- Multiplayer support: optional [TTS] SpeakOtherPlayersCompanions plays
+  heard lines from other players' companions when ShareSpeech is enabled.
 
 ## Fixes in 0.27.5
 - Ammo warnings: a companion could keep saying it was out of arrows while

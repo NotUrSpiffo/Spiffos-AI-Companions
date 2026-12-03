@@ -22,7 +22,7 @@ namespace OfflineCompanionsAI
         public const string PluginGuid = "OfflineCompanionsAI";
 #endif
         public const string PluginName = "Spiffo's Valheim AI Companions";
-        public const string PluginVersion = "0.27.5";
+        public const string PluginVersion = "0.28.0";
 
         private const float EmoteCooldown = 10f;
 
@@ -122,6 +122,9 @@ namespace OfflineCompanionsAI
         private const string FreeTalkCommand = "/freetalk";
         private const string FreeTalkCommandEs = "/charla";
         private const string FreeTalkCommandRu = "/беседа";
+        private const string TtsCommand = "/tts";
+        private const string TtsCommandEs = "/voz";
+        private const string TtsCommandRu = "/озвучка";
         // Hasta dónde se oyen dos compañeros para charlar entre ellos.
         private const float FreeTalkRange = 20f;
         private const float SideReplyMinDelay = 2f;
@@ -153,6 +156,7 @@ namespace OfflineCompanionsAI
             EditCommand, EditCommandEn, EditCommandRu,
             AutonomyCommand, AutonomyCommandAccented, AutonomyCommandEn, AutonomyCommandRu,
             FreeTalkCommand, FreeTalkCommandEs, FreeTalkCommandRu,
+            TtsCommand, TtsCommandEs, TtsCommandRu,
             PlacesCommand, PlacesCommandEn, PlacesCommandRu,
             MarkCommand, MarkCommandEn, MarkCommandRu,
             ForgetCommand, ForgetCommandEn, ForgetCommandRu,
@@ -235,6 +239,7 @@ namespace OfflineCompanionsAI
         private Harmony _harmony;
         private ModSettings _settings;
         private LlmClient _client;
+        private TtsClient _tts;
         private CharacterStore _characters;
         private JsonFileStore<CompanionMemory> _memoryFiles;
         private CharacterEditor _editor;
@@ -276,6 +281,24 @@ namespace OfflineCompanionsAI
             _settings = new ModSettings(Config);
             CharacterEditor.OnLanguageChanged = lang => _settings.Language.Value = lang;
             _client = new LlmClient(_settings);
+            _tts = new TtsClient(this, _settings, AddLine);
+            _settings.TtsProvider.SettingChanged += (_, __) => _tts?.OnProviderChanged();
+            _settings.TtsBaseUrl.SettingChanged += (_, __) => _tts?.OnProviderChanged();
+            CharacterEditor.GetTtsEnabled = () => _settings.TtsEnabled.Value;
+            CharacterEditor.SetTtsEnabled = enabled =>
+            {
+                _settings.TtsEnabled.Value = enabled;
+                if (enabled) _tts?.RefreshVoices();
+                else _tts?.StopAll();
+            };
+            CharacterEditor.GetTtsProvider = () => _settings.TtsProvider.Value;
+            CharacterEditor.SetTtsProvider = provider =>
+            {
+                _settings.TtsProvider.Value = provider;
+                _settings.TtsEnabled.Value = true;
+            };
+            CharacterEditor.OnTestVoice = TestCompanionVoice;
+            CharacterEditor.GetAvailableVoices = () => _tts?.AvailableVoices;
             string folder = Path.Combine(Paths.ConfigPath, PluginGuid);
             _characters = new CharacterStore(Path.Combine(folder, "personajes"));
             _memoryFiles = new JsonFileStore<CompanionMemory>(Path.Combine(folder, "memoria"));
@@ -313,6 +336,10 @@ namespace OfflineCompanionsAI
                 BehaviorOverrides.SpeechMode = () => _settings.RebornSpeech.Value;
                 BehaviorOverrides.GroundItemFor = GroundItemFor;
                 SharedSpeech.ChatLine = AddToChat;
+                SharedSpeech.SpokenByOther = (companion, speakerName, spoken) =>
+                {
+                    if (_settings.TtsSpeakShared.Value) SpeakLine(companion, speakerName, spoken);
+                };
             BehaviorOverrides.ChopItemFor = ChopItemFor;
                 BehaviorOverrides.Apply(_harmony);
                 SpeechBubble.Apply(_harmony);
@@ -367,10 +394,21 @@ namespace OfflineCompanionsAI
             if (Player.m_localPlayer == null) return;
             ShowHintOnce();
 
-            if (_settings.Provider.Value == AiProvider.Player2 && Time.time >= _nextHealthAt)
+            if (Time.time >= _nextHealthAt)
             {
-                _nextHealthAt = Time.time + HealthInterval;
-                StartCoroutine(_client.PingHealth());
+                if (_settings.Provider.Value == AiProvider.Player2)
+                {
+                    _nextHealthAt = Time.time + HealthInterval;
+                    StartCoroutine(_client.PingHealth());
+                }
+                else if (_settings.TtsEnabled.Value && _settings.TtsProvider.Value == TtsProvider.Player2)
+                {
+                    _nextHealthAt = Time.time + HealthInterval;
+                    string p2Base = string.IsNullOrWhiteSpace(_settings.TtsBaseUrl.Value)
+                        ? _settings.VoiceBaseUrl.Value
+                        : _settings.TtsBaseUrl.Value;
+                    StartCoroutine(_client.PingHealth(p2Base));
+                }
             }
 
             if (Input.GetKeyDown(_settings.TalkKey.Value) && CanOpenInput())
@@ -469,8 +507,14 @@ namespace OfflineCompanionsAI
         }
 
         /// <summary>Al entrar en otro mundo o volver al menú, nada de lo que estaba en marcha sigue siendo válido.</summary>
+        private void OnDestroy()
+        {
+            _tts?.StopAll();
+        }
+
         private void ResetSession()
         {
+            _tts?.StopAll();
             StopAllCoroutines();
             CompanionBridge.ForgetStrongEnemies();
             SeatSync.Reset();
@@ -563,7 +607,7 @@ namespace OfflineCompanionsAI
             if (ModLang.IsEnglish)
             {
                 AddLine("Talk: " + TalkKeys() + " | Shout so they hear you from farther away: /s message | Voice: hold " + _settings.VoiceKey.Value + " | Character: " + _settings.EditModifier.Value + " + " + _settings.TalkKey.Value);
-                AddLine("Commands: /help, /status, /recall, /balance, /character, /autonomy, /freetalk, /places, /mark name, /forget name, /language [en|es|ru|auto]");
+                AddLine("Commands: /help, /status, /recall, /balance, /character, /autonomy, /freetalk, /tts [provider|on|off|test], /places, /mark name, /forget name, /language [en|es|ru|auto]");
                 AddLine("Ask & remember: what's nearby?, what's in the chests?, remember my base is to the north");
                 AddLine("Move: follow me, come here, go there, go to the chest, go there and stay, stay here, stop");
                 AddLine("Places: mark base here, mark mine there, go back to base, go to base and tend it, forget mine");
@@ -582,7 +626,7 @@ namespace OfflineCompanionsAI
             if (ModLang.IsRussian)
             {
                 AddLine("Разговор: " + TalkKeys() + " | Крикнуть дальше: /s сообщение | Голос: удерживай " + _settings.VoiceKey.Value + " | Анкета: " + _settings.EditModifier.Value + " + " + _settings.TalkKey.Value);
-                AddLine("Команды: /помощь (/help), /статус (/status), /позвать (/recall), /баланс (/balance), /персонаж (/character), /автономия (/autonomy), /беседа (/freetalk), /места (/places), /отметить имя (/mark), /забыть имя (/forget), /язык [en|es|ru|auto]");
+                AddLine("Команды: /помощь (/help), /статус (/status), /позвать (/recall), /баланс (/balance), /персонаж (/character), /автономия (/autonomy), /беседа (/freetalk), /озвучка (/tts), /места (/places), /отметить имя (/mark), /забыть имя (/forget), /язык [en|es|ru|auto]");
                 AddLine("Вопросы и память: что рядом?, что в сундуках?, помни: база на севере");
                 AddLine("Движение: за мной, иди сюда, иди туда, иди к сундуку, оставайся там, стой здесь, стоп");
                 AddLine("Места: отметь здесь базу, отметь там шахту, вернись на базу, иди на базу и следи за ней, забудь шахту");
@@ -599,7 +643,7 @@ namespace OfflineCompanionsAI
                 return;
             }
             AddLine("Hablar: " + TalkKeys() + " | Gritar, para que te oiga de más lejos: /s mensaje | Voz: mantén " + _settings.VoiceKey.Value + " | Personaje: " + _settings.EditModifier.Value + " + " + _settings.TalkKey.Value);
-            AddLine("Comandos: /ayuda, /estado, /llamar, /saldo, /personaje, /autonomia, /charla (/freetalk), /lugares, /marcar nombre, /olvidar nombre, /idioma [en|es|ru|auto]");
+            AddLine("Comandos: /ayuda, /estado, /llamar, /saldo, /personaje, /autonomia, /charla (/freetalk), /voz (/tts), /lugares, /marcar nombre, /olvidar nombre, /idioma [en|es|ru|auto]");
             AddLine("Saber y recordar: ¿qué hay cerca?, ¿qué hay en los cofres?, recuerda que mi base está al norte");
             AddLine("Moverse: sígueme, ven aquí, ve allí, ve al cofre, ve allí y quédate, quédate aquí, para");
             AddLine("Lugares: marca aquí la base, marca allí la mina, vuelve a la base, ve a la base y encárgate, olvida la mina");
@@ -646,6 +690,10 @@ namespace OfflineCompanionsAI
                 "Charla entre compañeros: " + (_settings.FreeTalk.Value ? "activada" : "desactivada") + " (" + FreeTalkCommand + " para cambiarlo)",
                 "Free talk between companions: " + (_settings.FreeTalk.Value ? "on" : "off") + " (" + FreeTalkCommand + " to toggle)",
                 "Беседа между спутниками: " + (_settings.FreeTalk.Value ? "включена" : "выключена") + " (" + FreeTalkCommandRu + " для переключения)"));
+            AddLine(ModLang.Pick(
+                "Voz TTS: " + (_settings.TtsEnabled.Value ? "activada" : "desactivada") + " [" + TtsProtocol.ProviderDisplayName(_settings.TtsProvider.Value) + "] (" + TtsCommandEs + " / " + TtsCommand + " para cambiar)",
+                "TTS voice: " + (_settings.TtsEnabled.Value ? "on" : "off") + " [" + TtsProtocol.ProviderDisplayName(_settings.TtsProvider.Value) + "] (" + TtsCommand + " to toggle)",
+                "Озвучка TTS: " + (_settings.TtsEnabled.Value ? "включена" : "выключена") + " [" + TtsProtocol.ProviderDisplayName(_settings.TtsProvider.Value) + "] (" + TtsCommandRu + " / " + TtsCommand + " для переключения)"));
         }
 
         private void ShowBalance()
@@ -654,7 +702,10 @@ namespace OfflineCompanionsAI
                 "Peticiones de IA desde que abriste el juego: " + _client.RequestsThisRun,
                 "AI requests since game launch: " + _client.RequestsThisRun,
                 "Запросов к ИИ с запуска игры: " + _client.RequestsThisRun));
-            if (_settings.Provider.Value != AiProvider.Player2 && !_settings.VoiceEnabled.Value) return;
+            bool usesPlayer2 = _settings.Provider.Value == AiProvider.Player2
+                || _settings.VoiceEnabled.Value
+                || (_settings.TtsEnabled.Value && _settings.TtsProvider.Value == TtsProvider.Player2);
+            if (!usesPlayer2) return;
             StartCoroutine(_client.FetchJoules(joules =>
             {
                 AddLine(joules.HasValue
@@ -1255,7 +1306,8 @@ namespace OfflineCompanionsAI
             return System.Array.Exists(Commands, command => string.Equals(text, command, System.StringComparison.OrdinalIgnoreCase))
                 || HasArgument(text, MarkCommand) || HasArgument(text, MarkCommandEn) || HasArgument(text, MarkCommandRu)
                 || HasArgument(text, ForgetCommand) || HasArgument(text, ForgetCommandEn) || HasArgument(text, ForgetCommandRu)
-                || HasArgument(text, LanguageCommand) || HasArgument(text, LanguageCommandEn) || HasArgument(text, LangCommandEn) || HasArgument(text, LanguageCommandRu);
+                || HasArgument(text, LanguageCommand) || HasArgument(text, LanguageCommandEn) || HasArgument(text, LangCommandEn) || HasArgument(text, LanguageCommandRu)
+                || HasArgument(text, TtsCommand) || HasArgument(text, TtsCommandEs) || HasArgument(text, TtsCommandRu);
         }
 
         private static bool HasArgument(string text, string command)
@@ -1313,9 +1365,119 @@ namespace OfflineCompanionsAI
             else if (command == BalanceCommand || command == BalanceCommandEn || command == BalanceCommandRu) ShowBalance();
             else if (command == AutonomyCommand || command == AutonomyCommandAccented || command == AutonomyCommandEn || command == AutonomyCommandRu) ToggleAutonomy();
             else if (command == FreeTalkCommand || command == FreeTalkCommandEs || command == FreeTalkCommandRu) ToggleFreeTalk();
+            else if (command == TtsCommand || command == TtsCommandEs || command == TtsCommandRu) HandleTtsCommand("", target);
+            else if (command.StartsWith(TtsCommand + " ")) HandleTtsCommand(text.Substring(TtsCommand.Length).Trim(), target);
+            else if (command.StartsWith(TtsCommandEs + " ")) HandleTtsCommand(text.Substring(TtsCommandEs.Length).Trim(), target);
+            else if (command.StartsWith(TtsCommandRu + " ")) HandleTtsCommand(text.Substring(TtsCommandRu.Length).Trim(), target);
             else if (target == null) Notify(ModLang.Pick("No hay ningún compañero tuyo cerca.", "None of your companions are nearby.", "Рядом нет ни одного твоего спутника."));
             else OpenEditorFor(target);
             return true;
+        }
+
+        private void HandleTtsCommand(string arg, Component target)
+        {
+            string trimmed = (arg ?? "").Trim();
+            string lower = trimmed.ToLowerInvariant();
+            if (lower.Length == 0)
+            {
+                bool enable = !_settings.TtsEnabled.Value;
+                _settings.TtsEnabled.Value = enable;
+                if (enable) _tts?.RefreshVoices();
+                else _tts?.StopAll();
+                string pName = TtsProtocol.ProviderDisplayName(_settings.TtsProvider.Value);
+                AddLine(enable
+                    ? ModLang.Pick("Voz TTS activada (" + pName + ").", "TTS voice on (" + pName + ").", "Озвучка TTS включена (" + pName + ").")
+                    : ModLang.Pick("Voz TTS desactivada.", "TTS voice off.", "Озвучка TTS выключена."));
+                return;
+            }
+
+            if (lower == "on" || lower == "si" || lower == "sí" || lower == "вкл")
+            {
+                _settings.TtsEnabled.Value = true;
+                _tts?.RefreshVoices();
+                AddLine(ModLang.Pick(
+                    "Voz TTS activada (" + TtsProtocol.ProviderDisplayName(_settings.TtsProvider.Value) + ").",
+                    "TTS voice on (" + TtsProtocol.ProviderDisplayName(_settings.TtsProvider.Value) + ").",
+                    "Озвучка TTS включена (" + TtsProtocol.ProviderDisplayName(_settings.TtsProvider.Value) + ")."));
+                return;
+            }
+
+            if (lower == "off" || lower == "no" || lower == "выкл")
+            {
+                _settings.TtsEnabled.Value = false;
+                _tts?.StopAll();
+                AddLine(ModLang.Pick("Voz TTS desactivada.", "TTS voice off.", "Озвучка TTS выключена."));
+                return;
+            }
+
+            if (lower == "test" || lower == "probar" || lower == "тест")
+            {
+                Component speaker = target ?? (Player.m_localPlayer != null ? CompanionBridge.FindTarget(Player.m_localPlayer, _settings.TalkRange.Value) : null);
+                string speakerName = speaker != null ? CompanionBridge.Name(speaker) : ModLang.Pick("Compañero", "Companion", "Спутник");
+                string overrideVoice = speaker != null ? LoadProfile(CompanionBridge.PermanentId(speaker))?.Voice : "";
+                TestCompanionVoice(speaker, speakerName, overrideVoice);
+                AddLine(ModLang.Pick(
+                    "Probando voz TTS (" + TtsProtocol.ProviderDisplayName(_settings.TtsProvider.Value) + ")...",
+                    "Testing TTS voice (" + TtsProtocol.ProviderDisplayName(_settings.TtsProvider.Value) + ")...",
+                    "Проверка озвучки TTS (" + TtsProtocol.ProviderDisplayName(_settings.TtsProvider.Value) + ")..."));
+                return;
+            }
+
+            string[] voicePrefixes = { "voice ", "voz ", "голос " };
+            foreach (string prefix in voicePrefixes)
+            {
+                if (lower.StartsWith(prefix))
+                {
+                    string v = trimmed.Substring(prefix.Length).Trim();
+                    bool clear = string.Equals(v, "auto", System.StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(v, "clear", System.StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(v, "авто", System.StringComparison.OrdinalIgnoreCase);
+                    _settings.TtsVoice.Value = clear ? "" : v;
+                    AddLine(clear
+                        ? ModLang.Pick("Voz TTS global restablecida a automática.", "Global TTS voice reset to automatic.", "Общий голос TTS сброшен на автоматический.")
+                        : ModLang.Pick("Voz TTS global cambiada a: " + v, "Global TTS voice set to: " + v, "Общий голос TTS установлен: " + v));
+                    return;
+                }
+            }
+
+            TtsProvider? parsed = TtsProtocol.ParseProvider(lower);
+            if (parsed.HasValue)
+            {
+                _settings.TtsProvider.Value = parsed.Value;
+                _settings.TtsEnabled.Value = true;
+                AddLine(ModLang.Pick(
+                    "Proveedor de voz TTS cambiado a: " + TtsProtocol.ProviderDisplayName(parsed.Value) + " (activado).",
+                    "TTS provider set to: " + TtsProtocol.ProviderDisplayName(parsed.Value) + " (enabled).",
+                    "Провайдер озвучки TTS изменён на: " + TtsProtocol.ProviderDisplayName(parsed.Value) + " (включён)."));
+                return;
+            }
+
+            AddLine(ModLang.Pick(
+                "Uso: /voz [on|off|player2|openai|elevenlabs|local|windows|voice <id>|test]",
+                "Usage: /tts [on|off|player2|openai|elevenlabs|local|windows|voice <id>|test]",
+                "Использование: /озвучка [on|off|player2|openai|elevenlabs|local|windows|голос <id>|тест]"));
+        }
+
+        private void TestCompanionVoice(Component companion, string companionName, string voiceOverride)
+        {
+            if (_tts == null) return;
+            string sample = ModLang.Pick(
+                "¡Skål! Listo para la aventura.",
+                "Skål! Ready for the adventure ahead.",
+                "Сколь! В путь, к новым приключениям!");
+            string id = companion != null ? CompanionBridge.PermanentId(companion) : companionName;
+            bool isFemale = CompanionBridge.IsFemale(companion);
+            _tts.Speak(companion, id, companionName, sample, voiceOverride, isFemale, ModLang.EffectiveReplyLanguage(_settings.ReplyLanguage.Value), true);
+        }
+
+        private void SpeakLine(Component target, string name, string spoken)
+        {
+            if (_tts == null || target == null || string.IsNullOrWhiteSpace(spoken)) return;
+            string id = CompanionBridge.PermanentId(target);
+            string voice = !string.IsNullOrEmpty(id) ? LoadProfile(id)?.Voice : "";
+            string key = !string.IsNullOrEmpty(id) ? id : (name ?? "");
+            bool isFemale = CompanionBridge.IsFemale(target);
+            _tts.Speak(target, key, name, spoken, voice, isFemale, ModLang.EffectiveReplyLanguage(_settings.ReplyLanguage.Value));
         }
 
         /// <summary>
@@ -4369,6 +4531,7 @@ namespace OfflineCompanionsAI
                 var pages = new Queue<string>(LlmProtocol.Pages(spoken, _settings.MaxReplyChars.Value));
                 _speech[target] = pages;
                 ShowNextPage(target, pages);
+                if (_settings.TtsEnabled.Value) SpeakLine(target, name, spoken);
             }
 
             SummarizeIfNeeded(name, id, memory);

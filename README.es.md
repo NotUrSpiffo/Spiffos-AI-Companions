@@ -1,6 +1,6 @@
 # Spiffo's Valheim AI Companions
 
-[English](README.md) · [Русский](README.ru.md) · [Último release](https://github.com/NotUrSpiffo/Spiffos-AI-Companions/releases/latest) · en `main` el plugin es `0.27.5`
+[English](README.md) · [Русский](README.ru.md) · [Último release](https://github.com/NotUrSpiffo/Spiffos-AI-Companions/releases/latest) · en `main` el plugin es `0.28.0`
 
 <p>
   <img src="docs/assets/cover.jpg" width="640" height="360" alt="Arte de portada con cuatro compañeros ilustrados en un bosque nevado y el título Spiffo's AI Companions. Es arte promocional, no una captura de partida, ni un respaldo de Valheim o de Player2.">
@@ -167,6 +167,11 @@ Hazlo con Valheim cerrado.
 
 El archivo de Reborn, `BepInEx/config/Maddhattr.OfflineCompanionsReborn.cfg`, es otro. Hay una copia de referencia en [`configuracion/Maddhattr.OfflineCompanionsReborn.cfg`](configuracion/Maddhattr.OfflineCompanionsReborn.cfg). No hace falta tocarlo para Player2. No lo reemplaces si ya cambiaste el precio del santuario, las teclas o los trabajos.
 
+### Actualizar el mod
+
+1. Cierra Valheim.
+2. Reemplaza **solo** `SpiffoAiCompanions.dll` dentro de `Valheim/BepInEx/plugins/` por la versión nueva. Tu configuración y los recuerdos de tus compañeros se conservan.
+
 <a id="player2"></a>
 
 ## 🎮 Configuración de Player2
@@ -225,6 +230,13 @@ La voz solo está apagada si `[Voz] Enabled = false`. Si no:
 4. La voz usa la app de Player2 aunque `[IA] Provider` sea `Ollama`, `LMStudio` o `Custom`.
 
 Cada mensaje de voz puede gastar saldo de Player2. `/saldo` no lo gasta.
+
+### Texto a voz (TTS)
+
+Los compañeros pueden decir sus respuestas en voz alta con un motor de voz **independiente** de `[IA] Provider`:
+
+- **Proveedores (`[TTS] Provider`):** `Player2`, `OpenAI` (o cualquier API compatible mediante `[TTS] BaseUrl` y `[TTS] ApiKey`), `ElevenLabs`, `Local` (como Kokoro-FastAPI en `http://localhost:8880/v1`, OpenedAI Speech, Piper HTTP, AllTalk, XTTS o LocalAI) y `Windows` (voces integradas sin conexión).
+- **Uso:** actívalo o cambia de proveedor desde el Editor de Personaje (`Shift` + `Y`), donde puedes fijar la voz de cada compañero y probarla con **Probar voz**, o usa `/voz` (`/tts`) en el chat.
 
 <a id="check"></a>
 

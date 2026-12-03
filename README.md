@@ -1,6 +1,6 @@
 # Spiffo's Valheim AI Companions
 
-[Español](README.es.md) · [Русский](README.ru.md) · [Latest release](https://github.com/NotUrSpiffo/Spiffos-AI-Companions/releases/latest) · `main` is plugin `0.27.5`
+[Español](README.es.md) · [Русский](README.ru.md) · [Latest release](https://github.com/NotUrSpiffo/Spiffos-AI-Companions/releases/latest) · `main` is plugin `0.28.0`
 
 <p>
   <img src="docs/assets/cover.jpg" width="640" height="360" alt="Cover art of four illustrated companions in a snowy forest, titled Spiffo's AI Companions. Promotional artwork, not a gameplay screenshot, and not an endorsement by Valheim or Player2.">
@@ -167,6 +167,11 @@ Do this with Valheim closed.
 
 Reborn’s own file, `BepInEx/config/Maddhattr.OfflineCompanionsReborn.cfg`, is separate. A reference copy is [`configuracion/Maddhattr.OfflineCompanionsReborn.cfg`](configuracion/Maddhattr.OfflineCompanionsReborn.cfg). You do not need to edit it for Player2. Do not replace it if you have already changed shrine price, keys, or jobs.
 
+### Updating
+
+1. Close Valheim.
+2. Replace **only** `SpiffoAiCompanions.dll` inside `Valheim/BepInEx/plugins/` with the new release file. Your existing config and companion memories remain intact.
+
 <a id="player2"></a>
 
 ## 🎮 Player2 setup
@@ -225,6 +230,13 @@ Voice is off only if `[Voz] Enabled = false`. Otherwise:
 4. Voice uses the Player2 app even when `[IA] Provider` is `Ollama`, `LMStudio`, or `Custom`.
 
 Each voice message can spend Player2 balance. `/balance` itself does not.
+
+### Text-to-Speech (TTS)
+
+Companions can also speak their replies aloud, using a voice engine **independent** of `[IA] Provider`:
+
+- **Providers (`[TTS] Provider`):** `Player2`, `OpenAI` (or any compatible API via `[TTS] BaseUrl` and `[TTS] ApiKey`), `ElevenLabs`, `Local` (e.g. Kokoro-FastAPI on `http://localhost:8880/v1`, OpenedAI Speech, Piper HTTP, AllTalk, XTTS, LocalAI), or `Windows` (built-in offline voices).
+- **Controls:** toggle or switch providers in the Character Editor (`Shift` + `Y`) — including per-companion voice IDs and a **Test Voice** button — or with `/tts [on|off|player2|openai|elevenlabs|local|windows|voice <id>|test]` in chat.
 
 <a id="check"></a>
 

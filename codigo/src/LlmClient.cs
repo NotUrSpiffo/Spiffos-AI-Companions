@@ -118,12 +118,22 @@ namespace OfflineCompanionsAI
         }
 
         /// <summary>Player2 pide esta señal cada 60 segundos para atribuir el uso al juego.</summary>
-        public IEnumerator PingHealth()
+        public IEnumerator PingHealth(string baseUrlOverride = null)
         {
-            using (UnityWebRequest req = UnityWebRequest.Get(_settings.ResolvedBaseUrl + "/health"))
+            string baseUrl = string.IsNullOrWhiteSpace(baseUrlOverride)
+                ? _settings.ResolvedBaseUrl
+                : baseUrlOverride.Trim().TrimEnd('/');
+            using (UnityWebRequest req = UnityWebRequest.Get(baseUrl + "/health"))
             {
                 req.timeout = 5;
-                ApplyAuth(req);
+                if (!string.IsNullOrWhiteSpace(baseUrlOverride))
+                {
+                    req.SetRequestHeader("player2-game-key", ModSettings.GameKey);
+                }
+                else
+                {
+                    ApplyAuth(req);
+                }
                 yield return req.SendWebRequest();
             }
         }

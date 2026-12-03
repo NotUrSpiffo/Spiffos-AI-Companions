@@ -42,6 +42,7 @@ internal static class Program
         CheckSearching();
         CheckEnglishMode();
         CheckRussianMode();
+        CheckTts();
 
         Console.WriteLine(_failed == 0 ? "OK: lógica sin red (ES + EN + RU)" : "FALLOS: " + _failed);
         int sheetArg = Array.IndexOf(args, "--live-sheet");
@@ -148,6 +149,137 @@ internal static class Program
         Check("Auto Russian EffectiveReplyLanguage", ModLang.EffectiveReplyLanguage("auto"), "русский");
 
         ModLang.Current = ModLanguage.Spanish;
+    }
+
+    private static void CheckTts()
+    {
+        Check("TTS Sanitize strips emotes & asterisks", TtsProtocol.SanitizeForSpeech("  *sonríe* ¡Hola\n\namigo! [GESTO: wave]  "), "¡Hola amigo!");
+        Check("TTS Sanitize strips Russian emote", TtsProtocol.SanitizeForSpeech("*кивает* Привет! [ЖЕСТ: помахать]"), "Привет!");
+        Check("TTS Sanitize punctuation only -> null", (TtsProtocol.SanitizeForSpeech(" *suspira* ... ! [EMOTE: sigh]") == null).ToString(), "True");
+
+        Check("TTS ParseProvider api", TtsProtocol.ParseProvider("API").ToString(), "OpenAI");
+        Check("TTS ParseProvider kokoro", TtsProtocol.ParseProvider("kokoro").ToString(), "Local");
+        Check("TTS ParseProvider sapi", TtsProtocol.ParseProvider("sapi").ToString(), "Windows");
+        Check("TTS ParseProvider player2", TtsProtocol.ParseProvider("p2").ToString(), "Player2");
+        Check("TTS ParseProvider elevenlabs", TtsProtocol.ParseProvider("11labs").ToString(), "ElevenLabs");
+
+        Check("TTS Endpoint Windows", (TtsProtocol.ResolveEndpoint(TtsProvider.Windows, "", "", "") == null).ToString(), "True");
+        Check("TTS Endpoint Player2 default", TtsProtocol.ResolveEndpoint(TtsProvider.Player2, "", "http://localhost:4315/v1/", ""), "http://localhost:4315/v1/tts/speak");
+        Check("TTS Endpoint OpenAI default", TtsProtocol.ResolveEndpoint(TtsProvider.OpenAI, "", "", ""), "https://api.openai.com/v1/audio/speech");
+        Check("TTS Endpoint Local default", TtsProtocol.ResolveEndpoint(TtsProvider.Local, "", "", ""), "http://localhost:8880/v1/audio/speech");
+        Check("TTS Endpoint Local custom /tts-generate", TtsProtocol.ResolveEndpoint(TtsProvider.Local, "http://127.0.0.1:5002/api/tts-generate", "", ""), "http://127.0.0.1:5002/api/tts-generate");
+        Check("TTS Endpoint ElevenLabs default", TtsProtocol.ResolveEndpoint(TtsProvider.ElevenLabs, "", "", "myVoice"), "https://api.elevenlabs.io/v1/text-to-speech/myVoice");
+
+        Check("TTS Model OpenAI default", TtsProtocol.ResolveModel(TtsProvider.OpenAI, ""), "gpt-4o-mini-tts");
+        Check("TTS Model override", TtsProtocol.ResolveModel(TtsProvider.Local, "tts-1-hd"), "tts-1-hd");
+
+        var voices = new List<TtsVoiceInfo>
+        {
+            new TtsVoiceInfo { Id = "en_m", Name = "Oliver", Gender = "male", Language = "en-US" },
+            new TtsVoiceInfo { Id = "es_f", Name = "Sofia", Gender = "female", Language = "es-ES" },
+            new TtsVoiceInfo { Id = "ru_f", Name = "Katya", Gender = "female", Language = "ru-RU" }
+        };
+        Check("TTS ResolveVoice override wins", TtsProtocol.ResolveVoice(TtsProvider.Player2, "custom_v", "global_v", "id1", true, voices, "English"), "custom_v");
+        Check("TTS ResolveVoice global over auto", TtsProtocol.ResolveVoice(TtsProvider.Player2, "", "global_v", "id1", true, voices, "English"), "global_v");
+        Check("TTS ResolveVoice catalog ES female", TtsProtocol.ResolveVoice(TtsProvider.Player2, "", "", "id1", true, voices, "español"), "es_f");
+        Check("TTS ResolveVoice catalog RU female", TtsProtocol.ResolveVoice(TtsProvider.Player2, "", "", "id1", true, voices, "русский"), "ru_f");
+        Check("TTS ResolveVoice OpenAI deterministic", TtsProtocol.ResolveVoice(TtsProvider.OpenAI, "", "", "bjorn1", false, null, "English"),
+            TtsProtocol.ResolveVoice(TtsProvider.OpenAI, "", "", "bjorn1", false, null, "English"));
+
+        JObject p2Body = JObject.Parse(TtsProtocol.BuildRequestBody(TtsProvider.Player2, "Hola", "", "es_f", 1.25f, false));
+        Check("TTS Player2 play_in_app false", p2Body["play_in_app"]?.Value<bool>().ToString(), "False");
+        Check("TTS Player2 audio_format wav", p2Body["audio_format"]?.ToString(), "wav");
+        Check("TTS Player2 voice_ids", p2Body["voice_ids"]?[0]?.ToString(), "es_f");
+
+        JObject p2InApp = JObject.Parse(TtsProtocol.BuildRequestBody(TtsProvider.Player2, "Hola", "", "", 1.0f, true));
+        Check("TTS Player2 play_in_app true", p2InApp["play_in_app"]?.Value<bool>().ToString(), "True");
+        Check("TTS Player2 no audio_format when in app", (p2InApp["audio_format"] == null).ToString(), "True");
+
+        JObject oaBody = JObject.Parse(TtsProtocol.BuildRequestBody(TtsProvider.OpenAI, "Hi", "gpt-4o-mini-tts", "onyx", 1.0f, false));
+        Check("TTS OpenAI body voice", oaBody["voice"]?.ToString(), "onyx");
+        Check("TTS OpenAI body response_format", oaBody["response_format"]?.ToString(), "wav");
+
+        JObject elBody = JObject.Parse(TtsProtocol.BuildRequestBody(TtsProvider.ElevenLabs, "Hi", "", "v1", 1.1f, false));
+        Check("TTS ElevenLabs model_id", elBody["model_id"]?.ToString(), "eleven_multilingual_v2");
+
+        // WAV with extra LIST chunk before data chunk
+        byte[] wav = BuildTestWavPcm16(22050, new short[] { 0, 16384, -16384, 32767 });
+        TtsAudioPayload wavParsed = TtsProtocol.ParseResponse(TtsProvider.Local, wav, "audio/wav");
+        Check("TTS ParseResponse raw WAV", wavParsed?.Format.ToString(), "Wav");
+        Check("TTS TryDecodeWav", TtsProtocol.TryDecodeWav(wav, out float[] samples, out int ch, out int sr).ToString(), "True");
+        Check("TTS TryDecodeWav sampleRate", sr.ToString(), "22050");
+        Check("TTS TryDecodeWav channels", ch.ToString(), "1");
+        Check("TTS TryDecodeWav len", samples?.Length.ToString(), "4");
+        Check("TTS TryDecodeWav sample[1] ~0.5", (Math.Abs(samples[1] - 0.5f) < 0.001f).ToString(), "True");
+
+        string wavB64 = Convert.ToBase64String(wav);
+        byte[] p2JsonDataUri = Encoding.UTF8.GetBytes("{\"data\":\"data:audio/wav;base64," + wavB64 + "\"}");
+        TtsAudioPayload p2Parsed = TtsProtocol.ParseResponse(TtsProvider.Player2, p2JsonDataUri, "application/json");
+        Check("TTS ParseResponse Player2 data URI", p2Parsed?.Format.ToString(), "Wav");
+        Check("TTS ParseResponse Player2 bytes len", p2Parsed?.Bytes?.Length.ToString(), wav.Length.ToString());
+
+        byte[] p2JsonPlain = Encoding.UTF8.GetBytes("{\"audio\":\"" + wavB64 + "\"}");
+        TtsAudioPayload p2Plain = TtsProtocol.ParseResponse(TtsProvider.Player2, p2JsonPlain, "application/json");
+        Check("TTS ParseResponse plain JSON audio", p2Plain?.Format.ToString(), "Wav");
+
+        byte[] fakeMp3 = { (byte)'I', (byte)'D', (byte)'3', 0x03, 0x00, 0x00 };
+        Check("TTS ParseResponse MP3 magic", TtsProtocol.ParseResponse(TtsProvider.OpenAI, fakeMp3, "audio/mpeg")?.Format.ToString(), "Mp3");
+
+        byte[] fakeOgg = { (byte)'O', (byte)'g', (byte)'g', (byte)'S', 0x00 };
+        Check("TTS ParseResponse OGG magic", TtsProtocol.ParseResponse(TtsProvider.Local, fakeOgg, null)?.Format.ToString(), "Ogg");
+
+        Check("TTS ParseResponse plain text error -> null", (TtsProtocol.ParseResponse(TtsProvider.OpenAI, Encoding.UTF8.GetBytes("error"), "text/plain") == null).ToString(), "True");
+
+        List<TtsVoiceInfo> p2Catalog = TtsProtocol.ParseVoices("{\"voices\":[{\"id\":\"oliver\",\"name\":\"Oliver\",\"gender\":\"male\",\"language\":\"en-US\"}]}");
+        Check("TTS ParseVoices object array", p2Catalog.Count.ToString(), "1");
+        Check("TTS ParseVoices object id", p2Catalog[0].Id, "oliver");
+        List<TtsVoiceInfo> kokoroCatalog = TtsProtocol.ParseVoices("{\"voices\":[\"af_bella\",\"am_adam\"]}");
+        Check("TTS ParseVoices string array", kokoroCatalog.Count.ToString(), "2");
+
+        ModLang.Current = ModLanguage.Spanish;
+        Check("TTS DescribeError ES 0", TtsProtocol.DescribeError(TtsProvider.Local, 0, "", "").Contains("servicio de voz TTS").ToString(), "True");
+        ModLang.Current = ModLanguage.English;
+        Check("TTS DescribeError EN 401", TtsProtocol.DescribeError(TtsProvider.OpenAI, 401, "", "").Contains("API key").ToString(), "True");
+        ModLang.Current = ModLanguage.Russian;
+        Check("TTS DescribeError RU 402", TtsProtocol.DescribeError(TtsProvider.Player2, 402, "", "").Contains("средств").ToString(), "True");
+
+        var profA = new CharacterProfile { Name = "Bjorn", Instructions = "Brave", Voice = "onyx" };
+        CharacterProfile profB = profA.Clone();
+        Check("CharacterProfile Voice SameContentAs true", profA.SameContentAs(profB).ToString(), "True");
+        profB.Voice = "echo";
+        Check("CharacterProfile Voice SameContentAs false", profA.SameContentAs(profB).ToString(), "False");
+        Check("CharacterProfile Voice SameTextAs preserves memory", profA.SameTextAs(profB).ToString(), "True");
+
+        ModLang.Current = ModLanguage.Spanish;
+    }
+
+    private static byte[] BuildTestWavPcm16(int sampleRate, short[] pcm)
+    {
+        using (var ms = new MemoryStream())
+        using (var bw = new BinaryWriter(ms, Encoding.ASCII))
+        {
+            int dataBytes = pcm.Length * 2;
+            int listBytes = 4; // extra chunk to test chunk walking
+            int riffSize = 4 + (8 + 16) + (8 + listBytes) + (8 + dataBytes);
+            bw.Write(Encoding.ASCII.GetBytes("RIFF"));
+            bw.Write(riffSize);
+            bw.Write(Encoding.ASCII.GetBytes("WAVE"));
+            bw.Write(Encoding.ASCII.GetBytes("fmt "));
+            bw.Write(16);
+            bw.Write((short)1);
+            bw.Write((short)1);
+            bw.Write(sampleRate);
+            bw.Write(sampleRate * 2);
+            bw.Write((short)2);
+            bw.Write((short)16);
+            bw.Write(Encoding.ASCII.GetBytes("LIST"));
+            bw.Write(listBytes);
+            bw.Write(Encoding.ASCII.GetBytes("INFO"));
+            bw.Write(Encoding.ASCII.GetBytes("data"));
+            bw.Write(dataBytes);
+            foreach (short s in pcm) bw.Write(s);
+            return ms.ToArray();
+        }
     }
 
     private static void CheckResponses()

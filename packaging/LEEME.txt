@@ -16,10 +16,26 @@ Cierra Valheim antes.
 3. No instales también Offline Companions Reborn. Reborn 1.5.8 ya va dentro de esta DLL. Si el registro dice que hay otra copia de Offline Companions Reborn, borra ese otro archivo con Valheim cerrado. No borres SpiffoAiCompanions.dll.
 4. Menús de Reborn en español o ruso, opcional: copia la carpeta Translations de install/BepInEx/plugins/OfflineCompanionsReborn/ a la carpeta del juego BepInEx/plugins/OfflineCompanionsReborn/. Esa copia no sustituye la DLL. Deja los nombres Spanish.json y Russian.json como están. El juego lee esos nombres.
 
+ACTUALIZACION
+
+Cierra Valheim antes.
+Reemplaza solo SpiffoAiCompanions.dll en Valheim/BepInEx/plugins/ por la nueva versión de install/BepInEx/plugins/SpiffoAiCompanions.dll. Tu configuración y recuerdos se conservan.
+
 PLAYER2
 
 El proveedor de IA por defecto es Player2. Deja Provider en Player2 y ApiKey vacío. Abre la app de Player2 antes de arrancar Valheim. La voz usa esa app. La guía larga está en el README del repositorio:
 https://github.com/NotUrSpiffo/Spiffos-AI-Companions
+
+TEXTO A VOZ (TTS)
+
+Los compañeros pueden decir sus respuestas en voz alta de forma independiente del proveedor de IA para diálogo ([IA] Provider):
+- Player2: usa la app de Player2 (audio 3D en el juego o reproducido dentro de la app).
+- OpenAI: usa OpenAI o cualquier API TTS compatible mediante [TTS] BaseUrl y ApiKey.
+- ElevenLabs: usa ElevenLabs con tu ApiKey e ID de voz por personaje.
+- Local: se conecta a servidores TTS locales (Kokoro-FastAPI, OpenedAI Speech, Piper HTTP, AllTalk, XTTS, LocalAI).
+- Windows: voces integradas de Windows (sin conexión ni servidor externo).
+
+Configúralo en [TTS] dentro de BepInEx/config/SpiffoAiCompanions.cfg, desde el Editor de Personaje (Shift+Y) o con /voz (/tts) en el chat.
 
 EJEMPLOS DE CONFIGURACION
 

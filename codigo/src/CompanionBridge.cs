@@ -2136,6 +2136,13 @@ namespace OfflineCompanionsAI
             return string.IsNullOrEmpty(name) ? ModLang.Pick("Compañero", "Companion", "Спутник") : name;
         }
 
+        public static bool IsFemale(Component companion)
+        {
+            if (companion == null) return false;
+            VisEquipment vis = companion.GetComponent<VisEquipment>() ?? companion.GetComponentInChildren<VisEquipment>();
+            return vis != null && vis.GetModelIndex() == 1;
+        }
+
         public static string Status(Component companion)
         {
             return _describe.Invoke(null, new object[] { companion }) as string;

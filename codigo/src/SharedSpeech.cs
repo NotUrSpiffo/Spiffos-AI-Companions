@@ -18,6 +18,7 @@ namespace OfflineCompanionsAI
 
         /// <summary>Escribe una línea de otro jugador en el chat local, con las mismas reglas que las propias.</summary>
         public static Action<string, string> ChatLine;
+        public static Action<Component, string, string> SpokenByOther;
 
         private static ZRoutedRpc _registeredOn;
 
@@ -74,7 +75,7 @@ namespace OfflineCompanionsAI
                 Component companion = go.GetComponent<Character>();
                 if (companion == null) return;
                 if (kind == KindBubble) CompanionBridge.Say(companion, text, seconds);
-                else if (kind == KindChat) ChatLine?.Invoke(name, text);
+                else if (kind == KindChat) { ChatLine?.Invoke(name, text); SpokenByOther?.Invoke(companion, name, text); }
             }
             catch (Exception ex)
             {

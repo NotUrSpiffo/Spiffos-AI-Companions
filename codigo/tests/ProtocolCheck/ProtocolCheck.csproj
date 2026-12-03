@@ -19,6 +19,7 @@
     <Compile Include="..\..\src\CompanionMemory.cs" />
     <Compile Include="..\..\src\OrderPlanning.cs" />
     <Compile Include="..\..\src\VoiceProtocol.cs" />
+    <Compile Include="..\..\src\TtsProtocol.cs" />
     <Compile Include="..\..\src\BubbleLayout.cs" />
     <Compile Include="..\..\src\EmoteCatalog.cs" />
     <Compile Include="..\..\src\Autonomy.cs" />

@@ -21,9 +21,14 @@ namespace OfflineCompanionsAI
         /// <summary>A qué tiende por su cuenta. Vacío: la de su perfil, si tiene uno. Ver Inclinations.</summary>
         public string Inclination = "";
 
+        /// <summary>Voz de TTS elegida para este compañero (ID o nombre). Vacío: usa la voz global o automática.</summary>
+        public string Voice = "";
+
         public bool SameContentAs(CharacterProfile other)
         {
-            return SameTextAs(other) && (Inclination ?? "") == (other.Inclination ?? "");
+            return SameTextAs(other)
+                && (Inclination ?? "") == (other.Inclination ?? "")
+                && (Voice ?? "") == (other.Voice ?? "");
         }
 
         /// <summary>Lo que la IA lee: si cambia, una conversación reciente con otro personaje la confundiría.</summary>
@@ -34,7 +39,7 @@ namespace OfflineCompanionsAI
 
         public CharacterProfile Clone()
         {
-            return new CharacterProfile { Name = Name, Instructions = Instructions, Lore = Lore, Rules = Rules, Inclination = Inclination };
+            return new CharacterProfile { Name = Name, Instructions = Instructions, Lore = Lore, Rules = Rules, Inclination = Inclination, Voice = Voice };
         }
     }
 
