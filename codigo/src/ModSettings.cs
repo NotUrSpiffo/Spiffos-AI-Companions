@@ -61,6 +61,7 @@ namespace OfflineCompanionsAI
         public readonly ConfigEntry<bool> AllowEmotes;
         public readonly ConfigEntry<bool> AllowActions;
         public readonly ConfigEntry<KeyCode> EditModifier;
+        public readonly ConfigEntry<KeyCode> PartyPanelKey;
         public readonly ConfigEntry<float> ReadingSpeed;
         public readonly ConfigEntry<float> MinReadingSeconds;
         public readonly ConfigEntry<float> MaxReadingSeconds;
@@ -116,6 +117,7 @@ namespace OfflineCompanionsAI
             AllowEmotes = cfg.Bind("Conversacion", "AllowEmotes", true, "Allows the companion to accompany their lines with emotes, such as blowing a kiss or laughing, when calm and not working.");
             AllowActions = cfg.Bind("Conversacion", "AllowActions", true, "Allows the companion to obey what you ask in conversation: jobs, following you, stances, attacking, going to a place, and using what you look at.");
             EditModifier = cfg.Bind("Conversacion", "EditModifier", KeyCode.LeftShift, "Hold this key and press TalkKey to edit the character. You can also type /character (or /personaje) when talking to them.");
+            PartyPanelKey = cfg.Bind("Conversacion", "PartyPanelKey", KeyCode.F7, "Key to toggle the quick Party Status overview panel (shows every companion's task, stance, combat role, prepared food, and base/location). You can also type /party (or /equipo) in chat.");
             ReadingSpeed = cfg.Bind("Conversacion", "ReadingSpeed", 12f, new ConfigDescription("Characters per second estimated for reading. Lower means longer time on screen.", new AcceptableValueRange<float>(4f, 40f)));
             MinReadingSeconds = cfg.Bind("Conversacion", "MinReadingSeconds", 7f, new ConfigDescription("Minimum time a reply stays on screen.", new AcceptableValueRange<float>(2f, 30f)));
             MaxReadingSeconds = cfg.Bind("Conversacion", "MaxReadingSeconds", 30f, new ConfigDescription("Maximum time a reply stays on screen.", new AcceptableValueRange<float>(5f, 120f)));

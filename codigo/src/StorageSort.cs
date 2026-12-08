@@ -11,11 +11,18 @@ namespace OfflineCompanionsAI
     /// </summary>
     internal static class StorageSort
     {
-        internal const string Food = "comida";
+        internal const string PreparedFood = "comida_preparada";
+        internal const string Ingredient = "ingrediente";
+        internal const string Mead = "pocion";
+        internal const string Seed = "semilla";
         internal const string Ore = "mineral";
+        internal const string Fuel = "combustible";
         internal const string Wood = "madera";
         internal const string Stone = "piedra";
+        internal const string Ammo = "municion";
         internal const string Gear = "equipo";
+        internal const string Hide = "pieles";
+        internal const string Valuables = "tesoro";
         internal const string Trophy = "trofeo";
         internal const string Other = "otro";
 
@@ -24,6 +31,7 @@ namespace OfflineCompanionsAI
 
         private static HashSet<string> _foodParts;
         private static HashSet<string> _oreParts;
+        private static HashSet<string> _fuelParts;
 
         internal static string Category(ItemDrop.ItemData item)
         {
@@ -32,9 +40,14 @@ namespace OfflineCompanionsAI
             switch (item.m_shared.m_itemType)
             {
                 case ItemDrop.ItemData.ItemType.Consumable:
-                    return Food;
+                    if (Companions.CookCatalog.IsMead(name) || (item.m_shared.m_food <= 0f && item.m_shared.m_foodStamina <= 0f && item.m_shared.m_foodEitr <= 0f))
+                        return Mead;
+                    return Companions.CookCatalog.IsPreparedFood(item) ? PreparedFood : Ingredient;
                 case ItemDrop.ItemData.ItemType.Trophy:
                     return Trophy;
+                case ItemDrop.ItemData.ItemType.Ammo:
+                case ItemDrop.ItemData.ItemType.AmmoNonEquipable:
+                    return Ammo;
                 case ItemDrop.ItemData.ItemType.Material:
                 case ItemDrop.ItemData.ItemType.Misc:
                 case ItemDrop.ItemData.ItemType.None:
@@ -42,12 +55,121 @@ namespace OfflineCompanionsAI
                 default:
                     return Gear;
             }
+            if (Companions.CookCatalog.IsMeadBase(name) || Companions.CookCatalog.IsMead(name)) return Mead;
+            if (IsSeed(name)) return Seed;
+            if (IsValuable(name)) return Valuables;
+            if (IsHide(name)) return Hide;
             if (!Ready()) return Other;
-            if (_oreParts.Contains(name)) return Ore;
-            if (_foodParts.Contains(name)) return Food;
+            if (_oreParts.Contains(name) || IsOreName(name)) return Ore;
+            if (_fuelParts.Contains(name)) return Fuel;
+            if (_foodParts.Contains(name)) return Ingredient;
             if (IsWood(name)) return Wood;
             if (IsStone(name)) return Stone;
             return Other;
+        }
+
+        private static bool IsSeed(string name) =>
+            !string.IsNullOrEmpty(name)
+            && ((Companions.FarmController.s_seedToPlant != null && Companions.FarmController.s_seedToPlant.ContainsKey(name))
+                || name.IndexOf("Seed", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Cone", StringComparison.OrdinalIgnoreCase) >= 0
+                || string.Equals(name, "Acorn", StringComparison.OrdinalIgnoreCase));
+
+        private static bool IsHide(string name) =>
+            !string.IsNullOrEmpty(name)
+            && (name.IndexOf("Hide", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Pelt", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Leather", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Feather", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Scale", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Jute", StringComparison.OrdinalIgnoreCase) >= 0
+                || string.Equals(name, "LinenThread", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "Chitin", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "Carapace", StringComparison.OrdinalIgnoreCase));
+
+        private static bool IsValuable(string name) =>
+            !string.IsNullOrEmpty(name)
+            && (string.Equals(name, "Coins", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "Ruby", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "Amber", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "AmberPearl", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(name, "SilverNecklace", StringComparison.OrdinalIgnoreCase));
+
+        private static bool IsOreName(string name) =>
+            !string.IsNullOrEmpty(name)
+            && !IsHide(name)
+            && (name.IndexOf("Ore", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Scrap", StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("Ingot", StringComparison.OrdinalIgnoreCase) >= 0);
+
+        /// <summary>Categoría dominante del cofre (>= 67% de las pilas o única categoría no-Other con >= 50%), o null si es mixto/vacío.</summary>
+        internal static string DominantCategory(Inventory chest)
+        {
+            if (chest == null) return null;
+            var counts = new Dictionary<string, int>();
+            int total = 0;
+            foreach (ItemDrop.ItemData stored in chest.GetAllItems())
+            {
+                if (stored?.m_dropPrefab == null) continue;
+                total++;
+                string k = Category(stored);
+                counts.TryGetValue(k, out int c);
+                counts[k] = c + 1;
+            }
+            if (total == 0) return null;
+            string top = null;
+            int topCount = 0;
+            int otherCategorized = 0;
+            foreach (KeyValuePair<string, int> kv in counts)
+            {
+                if (kv.Key == Other) continue;
+                if (kv.Value > topCount)
+                {
+                    otherCategorized += topCount;
+                    top = kv.Key;
+                    topCount = kv.Value;
+                }
+                else
+                {
+                    otherCategorized += kv.Value;
+                }
+            }
+            if (top == null || topCount <= 0) return null;
+            if (topCount * 3 >= total * 2) return top;
+            if (otherCategorized == 0 && topCount * 2 >= total) return top;
+            return null;
+        }
+
+        /// <summary>True si un objeto encaja en este cofre sin estropear la organización (mismo objeto/categoría dominante, vacío o mixto).</summary>
+        internal static bool Accepts(Inventory chest, ItemDrop.ItemData item)
+        {
+            if (chest == null || item?.m_dropPrefab == null || item.m_shared == null) return false;
+            if (chest.NrOfItems() == 0) return true;
+            string prefab = item.m_dropPrefab.name;
+            string category = Category(item);
+            string dom = DominantCategory(chest);
+            if (dom != null)
+            {
+                // Si el cofre está claramente dedicado a una categoría (p. ej. madera), nunca acepta otra categoría aunque haya 1 objeto extraviado dentro.
+                return category == dom;
+            }
+            if (SingleItemDedicated(chest, out string onlyPrefab))
+            {
+                return prefab == onlyPrefab;
+            }
+            return true;
+        }
+
+        private static bool SingleItemDedicated(Inventory chest, out string onlyPrefab)
+        {
+            onlyPrefab = null;
+            foreach (ItemDrop.ItemData stored in chest.GetAllItems())
+            {
+                if (stored?.m_dropPrefab == null) continue;
+                if (onlyPrefab == null) onlyPrefab = stored.m_dropPrefab.name;
+                else if (stored.m_dropPrefab.name != onlyPrefab) return false;
+            }
+            return onlyPrefab != null;
         }
 
         private static bool IsWood(string name) =>
@@ -68,15 +190,16 @@ namespace OfflineCompanionsAI
             if (_oreParts != null) return true;
             if (ZNetScene.instance == null || ObjectDB.instance == null) return false;
             var ore = new HashSet<string>();
+            var fuel = new HashSet<string>();
             var food = new HashSet<string>();
             foreach (GameObject prefab in ZNetScene.instance.m_prefabs)
             {
                 if (prefab == null) continue;
                 Smelter smelter = prefab.GetComponent<Smelter>();
-                // Solo los hornos que queman algo: el de carbón quema madera, y la madera no es mineral.
+                // Solo los hornos que queman algo: el combustible (carbón) va en Fuel para no confundir cofres de madera/carbón con minerales.
                 if (smelter?.m_conversion != null && smelter.m_fuelItem != null && smelter.m_maxFuel > 0)
                 {
-                    ore.Add(smelter.m_fuelItem.gameObject.name);
+                    fuel.Add(smelter.m_fuelItem.gameObject.name);
                     foreach (Smelter.ItemConversion conversion in smelter.m_conversion)
                     {
                         if (conversion?.m_from != null) ore.Add(conversion.m_from.gameObject.name);
@@ -111,8 +234,11 @@ namespace OfflineCompanionsAI
                 }
             }
             if (ore.Count == 0 && food.Count == 0) return false;
+            fuel.ExceptWith(ore);
             food.ExceptWith(ore);
+            food.ExceptWith(fuel);
             _oreParts = ore;
+            _fuelParts = fuel;
             _foodParts = food;
             return true;
         }
@@ -182,25 +308,15 @@ namespace OfflineCompanionsAI
             return empty ?? mixed;
         }
 
-        /// <summary>Un cofre con un solo tipo de cosas (toda madera, todo mineral) o un solo objeto.</summary>
+        /// <summary>Un cofre con una categoría dominante (toda o casi toda madera, mineral...) o un solo objeto.</summary>
         internal static bool Dedicated(Inventory chest)
         {
-            string kind = null, name = null;
-            bool oneKind = true, oneName = true;
-            foreach (ItemDrop.ItemData stored in chest.GetAllItems())
-            {
-                if (stored?.m_dropPrefab == null) continue;
-                string k = Category(stored), n = stored.m_dropPrefab.name;
-                if (kind == null) { kind = k; name = n; continue; }
-                if (k != kind) oneKind = false;
-                if (n != name) oneName = false;
-            }
-            if (kind == null) return false;
-            return oneName || (oneKind && kind != Other);
+            return DominantCategory(chest) != null || SingleItemDedicated(chest, out _);
         }
 
         private static int Score(Inventory chest, List<KeyValuePair<string, string>> wanted, out int amount)
         {
+            string dom = DominantCategory(chest);
             var byName = new Dictionary<string, int>();
             var byKind = new Dictionary<string, int>();
             foreach (ItemDrop.ItemData stored in chest.GetAllItems())
@@ -218,6 +334,7 @@ namespace OfflineCompanionsAI
             var counted = new HashSet<string>();
             foreach (KeyValuePair<string, string> item in wanted)
             {
+                if (dom != null && item.Value != dom) continue;
                 int itemTier = 0, itemAmount = 0;
                 if (byName.TryGetValue(item.Key, out int same))
                 {

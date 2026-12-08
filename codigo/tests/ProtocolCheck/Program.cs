@@ -43,6 +43,8 @@ internal static class Program
         CheckEnglishMode();
         CheckRussianMode();
         CheckTts();
+        CheckFarmSpacing();
+        CheckSmeltPlanner();
 
         Console.WriteLine(_failed == 0 ? "OK: lógica sin red (ES + EN + RU)" : "FALLOS: " + _failed);
         int sheetArg = Array.IndexOf(args, "--live-sheet");
@@ -341,7 +343,7 @@ internal static class Program
         JObject plain = JObject.Parse(LlmProtocol.BuildRequest(messages, null, 0, 0.5f));
         Check("incluye model", (string)withModel["model"], "llama3.2");
         Check("incluye max_tokens", (string)withModel["max_tokens"], "100");
-        Check("incluye tools", ((JArray)withModel["tools"]).Count.ToString(), "40");
+        Check("incluye tools", ((JArray)withModel["tools"]).Count.ToString(), "42");
         Check("sin model", plain["model"]?.ToString(), null);
         Check("sin max_tokens", plain["max_tokens"]?.ToString(), null);
         Check("sin tools", plain["tools"]?.ToString(), null);
@@ -597,6 +599,47 @@ internal static class Program
         Check("guardar: no más de lo que cabe", StorePlanner.WhatFits(new[] { Carry("A", 1), Carry("B", 1), Carry("C", 1) }, Chest(1, 2f, 2), false).Count.ToString(), "2");
         Check("guardar: dos pilas en una con sitio", StorePlanner.WhatFits(new[] { Carry("A", 10), Carry("A", 10) }, Chest(1, 2f, 1), false).Count.ToString(), "1");
         Check("guardar: cuenta unidades", StorePlanner.Units(new[] { Carry("A", 10), Carry("B", 5) }).ToString(), "15");
+
+        // Categorías y protección de cofres dedicados (chatarra/flechas nunca en cofre de madera)
+        CarriedStack CarryCat(string item, int count, string cat) => new CarriedStack { Item = item, Count = count, MaxStack = 50, Category = cat };
+        var woodChest = new ChestSpace { Id = 10, Distance = 2f, FreeSlots = 4, TotalStacks = 6 };
+        woodChest.Holds.Add("Wood");
+        woodChest.Holds.Add("FineWood");
+        woodChest.Holds.Add("Resin");
+        woodChest.CategoryStacks["madera"] = 5;
+        woodChest.CategoryStacks["otro"] = 1;
+        Check("guardar: cofre de madera con resina sigue siendo madera", woodChest.DominantCategory(), "madera");
+        Check("guardar: no mete chatarra ni flechas en cofre de madera",
+            (StorePlanner.Next(new[] { CarryCat("IronScrap", 10, "mineral"), CarryCat("ArrowPoison", 20, "municion") }, new[] { woodChest }, null) == null).ToString(), "True");
+
+        // Incluso si hubiera 1 chatarra extraviada dentro de un cofre dominante de madera, no apila más chatarra ahí
+        var woodWithStrayScrap = new ChestSpace { Id = 11, Distance = 1f, FreeSlots = 3, TotalStacks = 7 };
+        woodWithStrayScrap.Holds.Add("Wood");
+        woodWithStrayScrap.Holds.Add("IronScrap");
+        woodWithStrayScrap.CategoryStacks["madera"] = 6;
+        woodWithStrayScrap.CategoryStacks["mineral"] = 1;
+        Check("guardar: ignora chatarra extraviada en cofre de madera",
+            (StorePlanner.Next(new[] { CarryCat("IronScrap", 10, "mineral") }, new[] { woodWithStrayScrap }, null) == null).ToString(), "True");
+
+        // Con cofre de minerales (aunque solo tenga cobre), la chatarra va ahí por categoría y las flechas al cofre de munición
+        var oreChest = new ChestSpace { Id = 12, Distance = 8f, FreeSlots = 4, TotalStacks = 3 };
+        oreChest.Holds.Add("CopperOre");
+        oreChest.CategoryStacks["mineral"] = 3;
+        var ammoChest = new ChestSpace { Id = 13, Distance = 9f, FreeSlots = 4, TotalStacks = 2 };
+        ammoChest.Holds.Add("ArrowWood");
+        ammoChest.CategoryStacks["municion"] = 2;
+        StoreTrip scrapTrip = StorePlanner.Next(new[] { CarryCat("IronScrap", 10, "mineral") }, new[] { woodChest, oreChest, ammoChest }, null);
+        Check("guardar: chatarra va al cofre de minerales", scrapTrip?.Chest.ToString(), "12");
+        StoreTrip arrowTrip = StorePlanner.Next(new[] { CarryCat("ArrowPoison", 20, "municion") }, new[] { woodChest, oreChest, ammoChest }, null);
+        Check("guardar: flechas van al cofre de munición", arrowTrip?.Chest.ToString(), "13");
+
+        // En cofre vacío solo mete una categoría por viaje para no mezclarlo de golpe
+        var emptyChest = new ChestSpace { Id = 14, Distance = 5f, FreeSlots = 10, TotalStacks = 0 };
+        StoreTrip emptyTrip = StorePlanner.Next(
+            new[] { CarryCat("IronScrap", 10, "mineral"), CarryCat("CopperOre", 5, "mineral"), CarryCat("ArrowPoison", 20, "municion") },
+            new[] { woodChest, emptyChest }, null);
+        Check("guardar: cofre vacío elegido", emptyTrip?.Chest.ToString(), "14");
+        Check("guardar: cofre vacío solo una categoría", (emptyTrip != null && emptyTrip.Items.Contains("IronScrap") && emptyTrip.Items.Contains("CopperOre") && !emptyTrip.Items.Contains("ArrowPoison")).ToString(), "True");
 
         var storing = new StoreGoal(30, 100f);
         storing.TripStarted(7);
@@ -1065,6 +1108,7 @@ internal static class Program
         Check("comida: su parte de 11", FoodPlan.ShareOf(11).ToString(), "3");
         Check("comida: su parte de 1", FoodPlan.ShareOf(1).ToString(), "1");
         Check("comida: nada de nada", FoodPlan.ShareOf(0).ToString(), "0");
+        Check("comida: tope en cofres grandes", FoodPlan.ShareOf(500).ToString(), FoodPlan.MaxAutoShare.ToString());
         FoodStock Food(string item, int inChests, int carried, float value) => new FoodStock { Item = item, InChests = inChests, Carried = carried, Value = value };
         string Plan(int total, params FoodStock[] foods)
         {
@@ -1264,6 +1308,19 @@ internal static class Program
         Check("gesto: sin etiqueta", EmoteCatalog.Extract("Hola, [amigo].", out trigger), "Hola, [amigo].");
         Check("gesto: sin etiqueta, nada", (trigger == null).ToString(), "True");
         Check("gesto: sin texto", (EmoteCatalog.Extract(null, out trigger) == null).ToString(), "True");
+        Check("gesto: etiqueta Lista inventada", EmoteCatalog.Extract("[Lista:secándose el sudor] Bien, Roxy.", out trigger), "Bien, Roxy.");
+        Check("gesto: Lista inventada sin anim", (trigger == null).ToString(), "True");
+        Check("gesto: Lista con gesto conocido", EmoteCatalog.Extract("[Lista:aprobando] Cuarenta de madera.", out trigger), "Cuarenta de madera.");
+        Check("gesto: Lista con gesto conocido anim", trigger, "thumbsup");
+        Check("gesto: Lista suelta", EmoteCatalog.Extract("[Lista] ¡Vamos allá!", out trigger), "¡Vamos allá!");
+        Check("gesto: Emoción entre paréntesis", EmoteCatalog.Extract("(emoción:reir) Qué buena.", out trigger), "Qué buena.");
+        Check("gesto: Emoción entre paréntesis anim", trigger, "laugh");
+        Check("gesto: TTS sin Lista", TtsProtocol.SanitizeForSpeech("[Lista:jadeando] Aquí estamos los tres."), "Aquí estamos los tres.");
+        var poisonedMem = new CompanionMemory();
+        poisonedMem.Add("(Darkness dijo: «[Lista:afianzando el escudo] De acuerdo.»)", "[Lista:contento] ¡Ahí vamos!");
+        List<ChatMessage> cleanedMem = poisonedMem.ToMessages(4);
+        Check("gesto: memoria limpia user", cleanedMem[0].Content, "(Darkness dijo: «De acuerdo.»)");
+        Check("gesto: memoria limpia assistant", cleanedMem[1].Content, "¡Ahí vamos!");
 
         Check("gesto: se ofrece si puede", PromptBuilder.Build(new CharacterProfile(), "", "español", "", null, true).Contains("[gesto:").ToString(), "True");
         Check("gesto: no se ofrece si no puede", PromptBuilder.Build(new CharacterProfile(), "", "español", "").Contains("[gesto:").ToString(), "False");
@@ -1291,6 +1348,71 @@ internal static class Program
         string prompt = PromptBuilder.Build(new CharacterProfile(), "", "español", "");
         Check("rol: no recita límites", prompt.Contains("No expliques cómo harás algo").ToString(), "True");
         Check("rol: no promete de más", prompt.Contains("no prometas").ToString(), "False");
+
+        // Roles de combate
+        Check("rol combate: tanque", CombatRoles.Normalize("tanque"), CombatRoles.Tank);
+        Check("rol combate: arquera", CombatRoles.Normalize("arquera"), CombatRoles.Ranged);
+        Check("rol combate: hechicera", CombatRoles.Normalize("hechicera"), CombatRoles.Magic);
+        Check("rol combate: ru mag", CombatRoles.Normalize("маг"), CombatRoles.Magic);
+        Check("rol combate: auto", CombatRoles.Normalize("auto"), CombatRoles.Auto);
+        Check("rol combate: codigo tank", CombatRoles.ToCode("tank").ToString(), "1");
+        Check("rol combate: prompt tank", PromptBuilder.Build(new CharacterProfile { CombatRole = "tank" }, "", "español", "").Contains("Tanque").ToString(), "True");
+        ActionRequest roleReq = CompanionActions.Parse("set_role", "{\"role\":\"magic\"}", out string roleErr);
+        Check("rol combate: parse error", roleErr, null);
+        Check("rol combate: parse kind", roleReq.Kind.ToString(), "SetRole");
+        Check("rol combate: parse value", roleReq.Value.ToString(), "3");
+
+        // Barco: herramienta e intent directo
+        ActionRequest boardReq = CompanionActions.Parse("board_ship", "{}", out string boardErr);
+        Check("barco: parse subir", boardErr, null);
+        Check("barco: kind subir", boardReq.Kind.ToString(), "BoardShip");
+        Check("barco: value subir", boardReq.Value.ToString(), "0");
+        ActionRequest leaveReq = CompanionActions.Parse("board_ship", "{\"disembark\":true}", out string leaveErr);
+        Check("barco: parse bajar", leaveErr, null);
+        Check("barco: value bajar", leaveReq.Value.ToString(), "1");
+        ToolCall intentBoard = OrderIntent.Detect("todos suban al barco", new[] { "Darkness", "Roxy" });
+        Check("barco: intent subir", intentBoard?.Name, "board_ship");
+        Check("barco: intent who all", intentBoard?.Arguments.Contains("\"who\":\"all\"").ToString(), "True");
+        ToolCall intentLeave = OrderIntent.Detect("bájense del barco", new[] { "Darkness" });
+        Check("barco: intent bajar", intentLeave?.Name, "board_ship");
+        Check("barco: intent disembark", intentLeave?.Arguments.Contains("\"disembark\":true").ToString(), "True");
+
+        // Exportar / importar ficha JSON con apariencia
+        var origProfile = new CharacterProfile
+        {
+            Name = "Darkness",
+            Instructions = "Caballero cruzado",
+            Lore = "Casa Dustiness",
+            Rules = "Nunca huyes",
+            Inclination = "combate",
+            CombatRole = "tank",
+            Voice = "nova"
+        };
+        CharacterExport exported = CharacterExport.From("Darkness", origProfile, "gender=1;hair=Hair3");
+        CharacterExport reimported = CharacterExport.Parse(exported.Serialize());
+        Check("export: nombre", reimported.Name, "Darkness");
+        Check("export: rol", reimported.CombatRole, "tank");
+        Check("export: voz", reimported.Voice, "nova");
+        Check("export: apariencia", reimported.Appearance, "gender=1;hair=Hair3");
+        Check("export: mismo contenido", reimported.ToProfile().SameContentAs(origProfile).ToString(), "True");
+
+        // Resolución de nombres de cocina (pescado asado / pescado / pescado cocinado -> FishCooked)
+        var fishMenu = new Dictionary<string, string>
+        {
+            { "FishAndBread", "Pan de pescado" },
+            { "FishSoup", "Sopa de pescado" },
+            { "FishWraps", "Rollitos de pescado" },
+            { "SmokedFish", "Pescado ahumado" },
+            { "FishCooked", "Pescado cocinado" },
+            { "CookedDeerMeat", "Carne de ciervo cocinada" }
+        };
+        Check("cocina: exacto pescado cocinado", ItemNames.ResolveFood("Pescado cocinado", fishMenu), "FishCooked");
+        Check("cocina: pescado asado", ItemNames.ResolveFood("Pescado asado", fishMenu), "FishCooked");
+        Check("cocina: pescado cocido", ItemNames.ResolveFood("pescado cocido", fishMenu), "FishCooked");
+        Check("cocina: solo pescado prefiere FishCooked", ItemNames.ResolveFood("pescado", fishMenu), "FishCooked");
+        Check("cocina: grilled fish", ItemNames.ResolveFood("grilled fish", fishMenu), "FishCooked");
+        Check("cocina: pescado ahumado exacto", ItemNames.ResolveFood("pescado ahumado", fishMenu), "SmokedFish");
+        Check("cocina: carne de ciervo asada", ItemNames.ResolveFood("carne de ciervo asada", fishMenu), "CookedDeerMeat");
     }
 
     private static void CheckBubble()
@@ -2467,6 +2589,68 @@ internal static class Program
         Check("clave ajena", ReactionPolicy.BossName("nomap"), null);
         Check("bioma conocido", ReactionPolicy.BiomeName("BlackForest"), "el Bosque Negro");
         Check("bioma None", ReactionPolicy.BiomeName("None"), null);
+    }
+
+    private static void CheckFarmSpacing()
+    {
+        // Lino y cebada (growRadius = 0.5): incluso con PlantSpacing = 0.75 en config, el paso seguro es >= 1.0 m.
+        float flaxStep = FarmSpacing.GridStep(0.75f, 0.5f, 0.30f);
+        Check("siembra: lino/cebada supera 0.75 m", (flaxStep >= 1.0f).ToString(), "True");
+        // Collider más ancho (p. ej. BoxCollider rotado o Pickable maduro de 0.40 m): 0.5 + 0.4 + 0.15 = 1.05 m.
+        float wideCropStep = FarmSpacing.GridStep(0.75f, 0.5f, 0.40f);
+        Check("siembra: respeta collider ancho", (wideCropStep >= 1.049f).ToString(), "True");
+        // Respetar un PlantSpacing del usuario mayor al mínimo seguro.
+        float customStep = FarmSpacing.GridStep(1.5f, 0.5f, 0.25f);
+        Check("siembra: respeta config mayor", customStep.ToString("F2", CultureInfo.InvariantCulture), "1.50");
+        // Magecap (growRadius = 0.8): necesita al menos 1.6 m.
+        float magecapStep = FarmSpacing.GridStep(0.75f, 0.8f, 0.25f);
+        Check("siembra: magecap >= 1.6 m", (magecapStep >= 1.6f).ToString(), "True");
+        // Árbol (growRadius = 2.0, tronco/brote 0.3): no duplica a 4 m innecesariamente, pero supera 2.45 m.
+        float treeStep = FarmSpacing.GridStep(0.75f, 2.0f, 0.30f);
+        Check("siembra: árbol entre 2.45 y 2.6 m", (treeStep >= 2.45f && treeStep <= 2.6f).ToString(), "True");
+        // Distancia mutua: lino (0.5) junto a roble (3.0) protege el radio del roble.
+        float flaxNearOak = FarmSpacing.MutualPlantDistance(0.5f, 0.30f, 3.0f, 0.40f);
+        Check("siembra: respeta árbol cercano", (flaxNearOak >= 3.45f).ToString(), "True");
+        // Distancia mutua entre dos plantas de lino/cebada siempre >= 1.0 m.
+        float flaxToFlax = FarmSpacing.MutualPlantDistance(0.5f, 0.30f, 0.5f, 0.30f);
+        Check("siembra: distancia mutua lino-lino >= 1.0 m", (flaxToFlax >= 1.0f).ToString(), "True");
+        // Obstáculos: supera m_growRadius exacto para evitar roces con cercas/rocas.
+        Check("siembra: margen contra obstáculos", (FarmSpacing.ObstacleCheckRadius(0.5f) > 0.5f).ToString(), "True");
+    }
+
+    private static void CheckSmeltPlanner()
+    {
+        // Elegir cofre con suficiente carbón en vez del cofre más cercano con solo 1 carbón.
+        var chests = new List<SmeltPlanner.SourceChest>
+        {
+            new SmeltPlanner.SourceChest { Index = 0, Count = 1, Distance = 2.2f },
+            new SmeltPlanner.SourceChest { Index = 1, Count = 50, Distance = 6.5f },
+            new SmeltPlanner.SourceChest { Index = 2, Count = 40, Distance = 12.0f }
+        };
+        Check("fundición: prefiere cofre con lote completo", SmeltPlanner.PickSourceChest(chests, 20).ToString(), "1");
+
+        // Si ningún cofre tiene los 20 completos, elige el que más tiene (no el de 1 unidad más cercano).
+        var partials = new List<SmeltPlanner.SourceChest>
+        {
+            new SmeltPlanner.SourceChest { Index = 0, Count = 1, Distance = 2.0f },
+            new SmeltPlanner.SourceChest { Index = 1, Count = 14, Distance = 8.0f },
+            new SmeltPlanner.SourceChest { Index = 2, Count = 14, Distance = 5.0f }
+        };
+        Check("fundición: mayor cantidad con desempate por distancia", SmeltPlanner.PickSourceChest(partials, 20).ToString(), "2");
+
+        // Urgencia: alto horno con mineral en cola pero sin carbón (fuel < 2) va antes que horno vacío.
+        int blastStalled = SmeltPlanner.FurnaceUrgency(1f, 20, 2, 6, 10);
+        int smelterEmpty = SmeltPlanner.FurnaceUrgency(0f, 20, 2, 0, 10);
+        int blastRunning = SmeltPlanner.FurnaceUrgency(18f, 20, 2, 6, 10);
+        Check("fundición: horno parado con mineral es prioridad 0", blastStalled.ToString(), "0");
+        Check("fundición: parado antes que vacío", (blastStalled < smelterEmpty).ToString(), "True");
+        Check("fundición: vacío antes que ya fundiendo", (smelterEmpty < blastRunning).ToString(), "True");
+
+        // No malgastar carbón en horno vacío sin mineral disponible.
+        Check("fundición: no echa carbón a horno vacío sin mineral", SmeltPlanner.ShouldFuelFurnace(0, false, 0f, 20).ToString(), "False");
+        Check("fundición: sí echa carbón si tiene mineral en cola", SmeltPlanner.ShouldFuelFurnace(4, false, 0f, 20).ToString(), "True");
+        Check("fundición: sí echa carbón si hay mineral disponible", SmeltPlanner.ShouldFuelFurnace(0, true, 0f, 20).ToString(), "True");
+        Check("fundición: no echa carbón si ya está lleno", SmeltPlanner.ShouldFuelFurnace(4, true, 20f, 20).ToString(), "False");
     }
 
     private static void Check(string name, string actual, string expected)

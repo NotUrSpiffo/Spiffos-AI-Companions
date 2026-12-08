@@ -88,6 +88,10 @@ public class CompanionCombatAI : MonoBehaviour
 
 	private int _stance;
 
+	private float _nextTauntAt;
+
+	private static readonly FieldInfo s_monsterTargetField = AccessTools.Field(typeof(MonsterAI), "m_targetCreature");
+
 	private float _blockHoldTimer;
 
 	private float _enemySwingTimer;
@@ -652,6 +656,89 @@ public class CompanionCombatAI : MonoBehaviour
 		return Mathf.Max(a, 1f);
 	}
 
+	internal static bool MHR_IsMagicWeapon(ItemDrop.ItemData item)
+	{
+		if (item == null || item.m_shared == null)
+		{
+			return false;
+		}
+		Skills.SkillType skillType = item.m_shared.m_skillType;
+		if (skillType == Skills.SkillType.ElementalMagic || skillType == Skills.SkillType.BloodMagic)
+		{
+			return true;
+		}
+		return item.m_shared.m_attack != null && item.m_shared.m_attack.m_attackEitr > 0f;
+	}
+
+	private static bool IsHeavyEnemy(Character c)
+	{
+		return c != null && (c.IsBoss() || c.GetMaxHealth() >= 200f);
+	}
+
+	private static bool IsBacklineAlly(Character c)
+	{
+		if (c == null || c.IsPlayer())
+		{
+			return false;
+		}
+		CompanionSetup setup = c.GetComponent<CompanionSetup>();
+		if (setup == null)
+		{
+			return false;
+		}
+		int role = setup.GetCombatRole();
+		return role == CompanionSetup.RoleRanged || role == CompanionSetup.RoleMagic || setup.GetCombatStance() == 2;
+	}
+
+	private void TryTankTaunt()
+	{
+		if (_setup == null || _setup.GetCombatRole() != CompanionSetup.RoleTank || _stance == 1 || Time.time < _nextTauntAt || _character == null || _character.IsDead())
+		{
+			return;
+		}
+		_nextTauntAt = Time.time + 3.5f;
+		Vector3 myPos = transform.position;
+		foreach (Character enemy in Character.GetAllCharacters())
+		{
+			if (enemy == null || enemy == _character || enemy.IsDead() || !_ai.IsEnemy(enemy) || IsPassiveAnimal(enemy))
+			{
+				continue;
+			}
+			float dist = Vector3.Distance(myPos, enemy.transform.position);
+			if (dist > 14f)
+			{
+				continue;
+			}
+			MonsterAI monsterAI = enemy.GetBaseAI() as MonsterAI;
+			if (monsterAI == null)
+			{
+				continue;
+			}
+			Character currentTarget = monsterAI.GetTargetCreature();
+			if (currentTarget == _character)
+			{
+				continue;
+			}
+			bool threateningAlly = currentTarget != null && (currentTarget.IsPlayer() || IsBacklineAlly(currentTarget));
+			if (!threateningAlly && !IsHeavyEnemy(enemy))
+			{
+				continue;
+			}
+			if (dist <= 12f || (threateningAlly && dist <= 14f))
+			{
+				monsterAI.Alert();
+				if (s_monsterTargetField != null)
+				{
+					s_monsterTargetField.SetValue(monsterAI, _character);
+				}
+				if (CompanionsPlugin.LogDetailed)
+				{
+					CompanionsPlugin.Log.LogDebug("[Role|Tank] " + _character.m_name + " pulled aggro from " + enemy.m_name + " (" + dist.ToString("F1") + "m)");
+				}
+			}
+		}
+	}
+
 	internal static bool MHR_IsProjectileWeapon(ItemDrop.ItemData item)
 	{
 		if (item == null || item.m_shared == null)
@@ -879,7 +966,7 @@ public class CompanionCombatAI : MonoBehaviour
 		{
 			_ai.ChargeStart(itemData.m_shared.m_attack.m_chargeAnimationBool);
 		}
-		bool flag8 = ((itemData == null) ? (_stance == 2) : MHR_IsProjectileWeapon(itemData));
+		bool flag8 = ((itemData == null) ? (_stance == 2 || (_setup != null && (_setup.GetCombatRole() == CompanionSetup.RoleRanged || _setup.GetCombatRole() == CompanionSetup.RoleMagic))) : (MHR_IsProjectileWeapon(itemData) || MHR_IsMagicWeapon(itemData)));
 		if (_targetCreature != null && itemData != null && !flag7 && !_character.InAttack() && !flag8 && !HuntMode && !flag3 && !_tacticsOn)
 		{
 			Vector3 position = _targetCreature.transform.position;
@@ -932,16 +1019,20 @@ public class CompanionCombatAI : MonoBehaviour
 					{
 						flag10 = false;
 					}
-					float dist = (flag9 ? 20f : 0f);
+					int roleNow = _setup?.GetCombatRole() ?? 0;
+					bool strictRanged = _stance == 2 || roleNow == CompanionSetup.RoleRanged || roleNow == CompanionSetup.RoleMagic;
+					float kiteDist = strictRanged ? 14f : 10f;
+					float dist = (flag9 ? (strictRanged ? 18f : 16f) : 0f);
 					if (!flag9 && HuntMode && MHR_SpearThrow.ReadyToThrow(_ai, _humanoid, _targetCreature))
 					{
 						dist = MHR_SpearThrow.Standoff();
 					}
 					bool flag12 = !flag10 || !canSeeTarget || !_ai.IsAlerted() || (!flag9 && itemData.m_shared.m_aiAttackRangeMin < 0f);
+					TryTankTaunt();
 					int num7 = ((_tacticsOn && !flag9) ? Tactics(dt, itemData) : 0);
 					if (num7 == 0)
 					{
-						if (((flag9 && !_character.InAttack() && num2 < 10f) & canSeeTarget) && _ai.IsAlerted() && !MHR_BowDraw.IsResting(_humanoid))
+						if (flag9 && !_character.InAttack() && !MHR_BowDraw.IsDrawing(_humanoid) && num2 < kiteDist && (canSeeTarget || num2 < 8f) && _ai.IsAlerted())
 						{
 							SafeFlee(dt, _targetCreature.transform.position);
 						}
@@ -962,15 +1053,25 @@ public class CompanionCombatAI : MonoBehaviour
 									_nextBlockedShotLog = Time.time + 5f;
 									if (CompanionsPlugin.LogDetailed)
 									{
-										CompanionsPlugin.Log.LogDebug($"[Bow] Something is in the way of a shot at {_targetCreature.m_name} ({num2:F1} m) - moving closer");
+										CompanionsPlugin.Log.LogDebug($"[Bow] Something is in the way of a shot at {_targetCreature.m_name} ({num2:F1} m) - repositioning");
 									}
 								}
-								ChaseMove(dt, _targetCreature.transform.position, Mathf.Max(5f, num2 - 4f), run: false);
+								if (!StrafeAroundTarget(dt, _targetCreature.transform.position))
+								{
+									ChaseMove(dt, _targetCreature.transform.position, Mathf.Max(strictRanged ? 11f : 7f, num2 - 3f), run: false);
+								}
 							}
 						}
 						else if ((flag9 & flag10 & canSeeTarget) && _ai.IsAlerted() && !flag12)
 						{
-							SafeWander(dt, _targetCreature.transform.position, 20f, run: true);
+							if (num2 < kiteDist)
+							{
+								SafeFlee(dt, _targetCreature.transform.position);
+							}
+							else
+							{
+								_ai.StopMoving();
+							}
 						}
 						else if (flag12)
 						{
@@ -1572,9 +1673,13 @@ public class CompanionCombatAI : MonoBehaviour
 					string text = _humanoid.GetCurrentWeapon()?.m_shared?.m_name;
 					bool flag = false;
 					ItemDrop.ItemData currentWeapon = _humanoid.GetCurrentWeapon();
-					if (_stance == 2 && !HuntMode && RangedWantsMelee(currentWeapon))
+					int role = _setup?.GetCombatRole() ?? 0;
+					bool wantsMagic = !HuntMode && role == CompanionSetup.RoleMagic && _stance != 3;
+					bool wantsRanged = !HuntMode && (role == CompanionSetup.RoleRanged || _stance == 2) && !wantsMagic && _stance != 3;
+					bool wantsTank = !HuntMode && role == CompanionSetup.RoleTank && _stance != 2;
+					if ((wantsRanged || wantsMagic) && RangedWantsMelee(currentWeapon))
 					{
-						if (currentWeapon == null || MHR_IsProjectileWeapon(currentWeapon))
+						if (currentWeapon == null || MHR_IsProjectileWeapon(currentWeapon) || MHR_IsMagicWeapon(currentWeapon))
 						{
 							_ai.HaveFriendsInRange(_ai.m_viewRange, out var hurtFriend, out var friend);
 							_humanoid.EquipBestWeapon(_targetCreature, _targetStatic, hurtFriend, friend);
@@ -1586,9 +1691,22 @@ public class CompanionCombatAI : MonoBehaviour
 							}
 						}
 					}
-					else if (_stance == 2 || HuntMode)
+					else if (wantsMagic)
 					{
-						if (currentWeapon == null || currentWeapon.m_shared.m_itemType != ItemDrop.ItemData.ItemType.Bow)
+						if (currentWeapon == null || !MHR_IsMagicWeapon(currentWeapon))
+						{
+							if (!TryForceMagicWeapon() && !TryForceRangedWeapon())
+							{
+								_ai.HaveFriendsInRange(_ai.m_viewRange, out var hurtFriendMagic, out var friendMagic);
+								_humanoid.EquipBestWeapon(_targetCreature, _targetStatic, hurtFriendMagic, friendMagic);
+								TryForceMeleeWeapon();
+							}
+							flag = true;
+						}
+					}
+					else if (wantsRanged || HuntMode)
+					{
+						if (currentWeapon == null || !WeaponLogic.BowLike(currentWeapon))
 						{
 							if (!TryForceRangedWeapon() && (!HuntMode || !MHR_SpearThrow.EquipForHunt(_ai, _humanoid, _huntPrey)))
 							{
@@ -1599,9 +1717,9 @@ public class CompanionCombatAI : MonoBehaviour
 							flag = true;
 						}
 					}
-					else if (!HuntMode && _stance == 3)
+					else if (!HuntMode && (_stance == 3 || wantsTank))
 					{
-						if (currentWeapon == null || (currentWeapon.m_shared.m_itemType != ItemDrop.ItemData.ItemType.OneHandedWeapon && currentWeapon.m_shared.m_itemType != ItemDrop.ItemData.ItemType.TwoHandedWeapon && currentWeapon.m_shared.m_itemType != ItemDrop.ItemData.ItemType.TwoHandedWeaponLeft) || currentWeapon.GetDamage().m_pickaxe != 0f || !(GetCombatDamage(currentWeapon) > 0f))
+						if (currentWeapon == null || MHR_IsMagicWeapon(currentWeapon) || (currentWeapon.m_shared.m_itemType != ItemDrop.ItemData.ItemType.OneHandedWeapon && currentWeapon.m_shared.m_itemType != ItemDrop.ItemData.ItemType.TwoHandedWeapon && currentWeapon.m_shared.m_itemType != ItemDrop.ItemData.ItemType.TwoHandedWeaponLeft) || currentWeapon.GetDamage().m_pickaxe != 0f || !(GetCombatDamage(currentWeapon) > 0f))
 						{
 							_ai.HaveFriendsInRange(_ai.m_viewRange, out var hurtFriend3, out var friend3);
 							_humanoid.EquipBestWeapon(_targetCreature, _targetStatic, hurtFriend3, friend3);
@@ -1692,8 +1810,16 @@ public class CompanionCombatAI : MonoBehaviour
 		{
 			return false;
 		}
+		int role = _setup?.GetCombatRole() ?? 0;
 		float num = ModConfig.CombatRangedMeleeRange?.Value ?? 4f;
 		float num2 = Vector3.Distance(transform.position, _targetCreature.transform.position) - _targetCreature.GetRadius();
+		// Con rol Distancia o Magia solo cambia a cuerpo a cuerpo en verdadera emergencia (enemigo encima persiguiéndolo).
+		if (role == CompanionSetup.RoleRanged || role == CompanionSetup.RoleMagic)
+		{
+			Character targeting = _targetCreature.GetBaseAI()?.GetTargetCreature();
+			bool chasingMe = targeting == _character;
+			return chasingMe && num2 <= Mathf.Min(2.5f, num);
+		}
 		bool flag = current != null && !MHR_IsProjectileWeapon(current);
 		if (num2 <= num)
 		{
@@ -1705,6 +1831,40 @@ public class CompanionCombatAI : MonoBehaviour
 			{
 				return MHR_BowDraw.IsResting(_humanoid);
 			}
+			return true;
+		}
+		return false;
+	}
+
+	private bool TryForceMagicWeapon()
+	{
+		Inventory inventory = _humanoid.GetInventory();
+		if (inventory == null)
+		{
+			return false;
+		}
+		ItemDrop.ItemData best = null;
+		float bestScore = -1f;
+		foreach (ItemDrop.ItemData item in inventory.GetAllItems())
+		{
+			if (item == null || !item.IsEquipable() || !MHR_IsMagicWeapon(item))
+			{
+				continue;
+			}
+			if (item.m_shared.m_useDurability && item.m_durability <= 0f)
+			{
+				continue;
+			}
+			float score = GetCombatDamage(item);
+			if (score > bestScore)
+			{
+				bestScore = score;
+				best = item;
+			}
+		}
+		if (best != null)
+		{
+			_humanoid.EquipItem(best);
 			return true;
 		}
 		return false;
@@ -1781,6 +1941,31 @@ public class CompanionCombatAI : MonoBehaviour
 			return false;
 		}
 		return _ai.GameMoveTo(dt, point, dist, run);
+	}
+
+	private bool StrafeAroundTarget(float dt, Vector3 targetPos)
+	{
+		Vector3 position = transform.position;
+		Vector3 toTarget = targetPos - position;
+		toTarget.y = 0f;
+		if (toTarget.sqrMagnitude < 0.01f)
+		{
+			return false;
+		}
+		toTarget.Normalize();
+		float sign = ((int)(Time.time / 3f) % 2 == 0) ? 1f : -1f;
+		Vector3 right = new Vector3(-toTarget.z, 0f, toTarget.x) * sign;
+		Vector3[] dirs = { right, -right, (right - toTarget).normalized, (-right - toTarget).normalized };
+		for (int i = 0; i < dirs.Length; i++)
+		{
+			if (MHR_Mover.SafeStep(position, dirs[i], 3f))
+			{
+				_character.SetMoveDir(dirs[i]);
+				_character.SetRun(run: false);
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private bool SafeFlee(float dt, Vector3 from)
@@ -3238,15 +3423,16 @@ public class CompanionCombatAI : MonoBehaviour
 		Player player = MHR_Owner.Of(_setup);
 		Vector3 position = transform.position;
 		float num2 = Mathf.Max(_ai.m_viewRange, 20f);
-		if (!MHR_IsProjectileWeapon(_humanoid.GetCurrentWeapon()))
+		int myRole = _setup?.GetCombatRole() ?? 0;
+		if (!MHR_IsProjectileWeapon(_humanoid.GetCurrentWeapon()) && !MHR_IsMagicWeapon(_humanoid.GetCurrentWeapon()))
 		{
 			CompanionSetup setup = _setup;
-			if ((object)setup == null || setup.GetCombatStance() != 2)
+			if (((object)setup == null || setup.GetCombatStance() != 2) && myRole != CompanionSetup.RoleRanged && myRole != CompanionSetup.RoleMagic)
 			{
 				goto IL_00d4;
 			}
 		}
-		num2 = Mathf.Max(num2, 30f);
+		num2 = Mathf.Max(num2, 32f);
 		goto IL_00d4;
 		IL_00d4:
 		Character result = null;
@@ -3290,6 +3476,16 @@ public class CompanionCombatAI : MonoBehaviour
 			if (CanGetAt(allCharacter) && (!flag5 || MHR_BowDraw.ClearShot(_character, allCharacter)))
 			{
 				float num5 = num4 - (flag3 ? 6f : 0f) - ((character2 != null && character2.IsPlayer()) ? 2f : 0f) - ((allCharacter == _targetCreature) ? 3f : 0f);
+				if (myRole == CompanionSetup.RoleTank)
+				{
+					if (IsHeavyEnemy(allCharacter)) num5 -= 8f;
+					if (character2 != null && (character2.IsPlayer() || IsBacklineAlly(character2))) num5 -= 10f;
+				}
+				else if (myRole == CompanionSetup.RoleRanged || myRole == CompanionSetup.RoleMagic)
+				{
+					// Prefiere objetivos a distancia segura o ya fijados por un tanque/jugador.
+					if (num4 >= 6f) num5 -= 3f;
+				}
 				if (!flag4 && !MeleeCanReach(allCharacter, out var _))
 				{
 					num5 += 15f;

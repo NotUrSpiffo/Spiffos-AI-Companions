@@ -420,6 +420,12 @@ internal static class WeaponLogic
 			return false;
 		}
 		int num = (int)_stanceField.GetValue(component);
+		CompanionSetup setup = h.GetComponent<CompanionSetup>();
+		if (setup != null && setup.GetCombatRole() != CompanionSetup.RoleAuto)
+		{
+			LastReason = "combat role=" + setup.GetCombatRole();
+			return false;
+		}
 		bool flag = _huntProp != null && (bool)_huntProp.GetValue(component, null);
 		LastReason = "stance=" + num + " (0=Balanced) hunt=" + flag;
 		if (num == 0)
@@ -458,7 +464,36 @@ internal static class WeaponLogic
 		}
 	}
 
-	private static bool BowLike(ItemDrop.ItemData it)
+	internal static ItemDrop.ItemData FindBestMagicWeapon(Humanoid h, Character target)
+	{
+		if (h == null)
+		{
+			return null;
+		}
+		Inventory inventory = h.GetInventory();
+		if (inventory == null)
+		{
+			return null;
+		}
+		ItemDrop.ItemData best = null;
+		float bestScore = -1f;
+		foreach (ItemDrop.ItemData item in inventory.GetAllItems())
+		{
+			if (item == null || item.m_shared == null || !item.IsEquipable() || !Ready(item) || !CompanionCombatAI.MHR_IsMagicWeapon(item))
+			{
+				continue;
+			}
+			float score = Score(item, target);
+			if (score > bestScore)
+			{
+				bestScore = score;
+				best = item;
+			}
+		}
+		return best;
+	}
+
+	internal static bool BowLike(ItemDrop.ItemData it)
 	{
 		if (it == null || it.m_shared == null)
 		{

@@ -1,4 +1,4 @@
-Spiffo's Valheim AI Companions 0.28.0
+Spiffo's Valheim AI Companions 0.29.0
 
 AI-powered companion conversation, natural-language orders and long-term memory
 for Valheim, with English/Spanish/Russian language selection, Text-to-Speech (TTS)
@@ -6,6 +6,65 @@ voices, and Offline Companions Reborn 1.5.8 integrated.
 
 Requires Valheim, BepInEx and an AI service. Voice input requires the Player2 app.
 See README.txt for installation, updating, and configuration.
+
+New Features (0.29.0)
+
+- Party Status Panel (F7 / /party / /equipo / /отряд): toggle a quick overview
+  window showing every companion's current task, combat stance, combat role,
+  prepared food stock, health, and home/location at a glance. Keybind is
+  configurable via [Conversacion] PartyPanelKey.
+- Combat Roles (/role / /rol / /роль): assign companions a dedicated combat
+  specialization (Auto, Tank, Ranged, or Magic) via chat command, natural
+  language, or the Character Editor. Ranged and Magic companions actively
+  maintain distance, keep matching ammo and staves equipped, restock missing
+  arrows/bolts from chests, and reposition when their shot is blocked.
+- Ship Boarding Orders: ask companions directly in natural language to board
+  or disembark nearby boats (e.g. "get on the boat", "everyone off the ship"),
+  automatically picking free seats.
+- Character Import & Export (JSON): export and import companion profiles
+  (personality, instructions, combat role, TTS voice, and full visual
+  appearance) as JSON files from the Character Editor (Shift+Y).
+- Concurrent Chest Access: multiple companions can now open and use the same
+  chest simultaneously without blocking or cancelling each other's tasks.
+
+Improvements & Fixes (0.29.0)
+
+- Prepared Food Only: when companions look for food in chests on their own,
+  they now only take prepared meals instead of raw cooking or brewing
+  ingredients (berries, honey, vegetables, raw meats, etc.), and cap automatic
+  food grabs to reasonable stacks.
+- Smarter Chest Organization: tightened chest sorting rules with dedicated
+  categories (including separate ammo, fuel, hides, and valuables) so
+  companions do not dump scrap, arrows, or unrelated items into dedicated
+  single-category chests (such as wood chests).
+- Blast Furnace & Smelting Priority: smelting companions no longer get stuck
+  hauling single coal drops while leaving blast furnaces empty. They now
+  prioritize stalled or empty furnaces with available ore, pull full batches
+  from the best-stocked chest instead of the nearest chest with one item, avoid
+  wasting coal on empty furnaces without ore, feed freshly collected coal
+  directly into furnaces that need it, and sort smelted outputs into matching
+  chests.
+- Farming Crop Spacing: fixed crop planting spacing for flax, barley, and all
+  other crops to match Valheim's real grow-space and collider requirements,
+  preventing crops from being planted too close together and showing "Needs
+  more room to grow".
+- Fishing Behavior: increased default fishing scan radius to 40 m; when no
+  fish are found nearby, fishing companions now follow the player to search
+  new waters instead of idling and sitting on the ground. Fixed erratic
+  post-combat movement by cleanly clearing active floats, routes, and loot
+  transitions, and preferring dry bank spots over deep wading.
+- Cooking Orders: improved natural-language recognition for cooked fish dishes
+  and prevented ordered cooking tasks from getting sidetracked by unrelated
+  stations or brief chest contention.
+- Combat Stance Persistence After Death: fixed an issue where companions dying
+  repeatedly could lose their saved combat stance and remain stuck in Passive
+  mode after respawning.
+- Hand Equipment Visual Sync: fixed a visual bug where a companion carrying a
+  two-handed weapon and a bow could appear holding both at the same time (one
+  in each hand) after reloading a zone or portal.
+- Dialogue Cleanup: fixed issues where the AI could occasionally include
+  internal formatting tokens or words that broke immersion in companion
+  dialogue and saved conversation history.
 
 Text-to-Speech (0.28.0)
 

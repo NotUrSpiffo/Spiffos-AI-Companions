@@ -24,11 +24,15 @@ namespace OfflineCompanionsAI
         /// <summary>Voz de TTS elegida para este compañero (ID o nombre). Vacío: usa la voz global o automática.</summary>
         public string Voice = "";
 
+        /// <summary>Rol táctico de combate: vacío (auto), tank, ranged o magic. Ver CombatRoles.</summary>
+        public string CombatRole = "";
+
         public bool SameContentAs(CharacterProfile other)
         {
             return SameTextAs(other)
                 && (Inclination ?? "") == (other.Inclination ?? "")
-                && (Voice ?? "") == (other.Voice ?? "");
+                && (Voice ?? "") == (other.Voice ?? "")
+                && CombatRoles.Normalize(CombatRole) == CombatRoles.Normalize(other.CombatRole);
         }
 
         /// <summary>Lo que la IA lee: si cambia, una conversación reciente con otro personaje la confundiría.</summary>
@@ -39,7 +43,186 @@ namespace OfflineCompanionsAI
 
         public CharacterProfile Clone()
         {
-            return new CharacterProfile { Name = Name, Instructions = Instructions, Lore = Lore, Rules = Rules, Inclination = Inclination, Voice = Voice };
+            return new CharacterProfile
+            {
+                Name = Name,
+                Instructions = Instructions,
+                Lore = Lore,
+                Rules = Rules,
+                Inclination = Inclination,
+                Voice = Voice,
+                CombatRole = CombatRole
+            };
+        }
+    }
+
+    /// <summary>Roles tácticos de combate: Auto, Tanque, Distancia y Magia. Sin tipos de Unity para pruebas offline.</summary>
+    public static class CombatRoles
+    {
+        public const string Auto = "";
+        public const string Tank = "tank";
+        public const string Ranged = "ranged";
+        public const string Magic = "magic";
+
+        public static string Normalize(string role)
+        {
+            string value = (role ?? "").Trim().ToLowerInvariant();
+            switch (value)
+            {
+                case "tank":
+                case "tanque":
+                case "escudo":
+                case "vanguardia":
+                case "танк":
+                case "щит":
+                    return Tank;
+                case "ranged":
+                case "distancia":
+                case "arquero":
+                case "arquera":
+                case "archer":
+                case "стрелок":
+                case "лучник":
+                case "дальний":
+                    return Ranged;
+                case "magic":
+                case "magia":
+                case "mago":
+                case "maga":
+                case "hechicero":
+                case "hechicera":
+                case "mage":
+                case "caster":
+                case "eitr":
+                case "маг":
+                case "магия":
+                    return Magic;
+                default:
+                    return Auto;
+            }
+        }
+
+        public static int ToCode(string role)
+        {
+            switch (Normalize(role))
+            {
+                case Tank: return 1;
+                case Ranged: return 2;
+                case Magic: return 3;
+                default: return 0;
+            }
+        }
+
+        public static string FromCode(int code)
+        {
+            switch (code)
+            {
+                case 1: return Tank;
+                case 2: return Ranged;
+                case 3: return Magic;
+                default: return Auto;
+            }
+        }
+
+        public static string Label(string role)
+        {
+            switch (Normalize(role))
+            {
+                case Tank: return ModLang.Pick("Tanque", "Tank", "Танк");
+                case Ranged: return ModLang.Pick("Distancia", "Ranged", "Стрелок");
+                case Magic: return ModLang.Pick("Magia", "Magic", "Маг");
+                default: return ModLang.Pick("Auto", "Auto", "Авто");
+            }
+        }
+
+        public static string PromptLine(string role)
+        {
+            switch (Normalize(role))
+            {
+                case Tank:
+                    return ModLang.Pick(
+                        "Tu rol en combate es Tanque: te adelantas a contener enemigos pesados y proteger al jugador y a los aliados a distancia.",
+                        "Your combat role is Tank: you step forward to hold heavy enemies and protect the player and ranged allies.",
+                        "Твоя боевая роль — Танк: ты выходишь вперёд, сдерживаешь тяжёлых врагов и защищаешь игрока и союзников дальнего боя.");
+                case Ranged:
+                    return ModLang.Pick(
+                        "Tu rol en combate es Distancia: atacas con arco o ballesta manteniendo separación y evitando el cuerpo a cuerpo salvo emergencia.",
+                        "Your combat role is Ranged: you fight with bow or crossbow at safe distance, avoiding melee unless cornered.",
+                        "Твоя боевая роль — Стрелок: ты сражаешься луком или арбалетом на дистанции, избегая ближнего боя кроме крайних случаев.");
+                case Magic:
+                    return ModLang.Pick(
+                        "Tu rol en combate es Magia: usas bastones de Eitr desde la retaguardia manteniendo distancia segura.",
+                        "Your combat role is Magic: you cast with Eitr staves from the backline at a safe distance.",
+                        "Твоя боевая роль — Маг: ты используешь посохи эйтра из тыла, держа безопасную дистанцию.");
+                default:
+                    return null;
+            }
+        }
+    }
+
+    /// <summary>Paquete JSON portátil para exportar/importar un compañero completo (ficha + voz + rol + apariencia).</summary>
+    public sealed class CharacterExport
+    {
+        public int FormatVersion = 1;
+        public string Name = "";
+        public string Instructions = "";
+        public string Lore = "";
+        public string Rules = "";
+        public string Inclination = "";
+        public string CombatRole = "";
+        public string Voice = "";
+        public string Appearance = "";
+
+        public static CharacterExport From(string name, CharacterProfile profile, string appearance)
+        {
+            CharacterProfile p = profile ?? new CharacterProfile();
+            return new CharacterExport
+            {
+                FormatVersion = 1,
+                Name = string.IsNullOrWhiteSpace(name) ? (p.Name ?? "") : name.Trim(),
+                Instructions = p.Instructions ?? "",
+                Lore = p.Lore ?? "",
+                Rules = p.Rules ?? "",
+                Inclination = p.Inclination ?? "",
+                CombatRole = CombatRoles.Normalize(p.CombatRole),
+                Voice = p.Voice ?? "",
+                Appearance = appearance ?? ""
+            };
+        }
+
+        public CharacterProfile ToProfile()
+        {
+            return new CharacterProfile
+            {
+                Name = Name ?? "",
+                Instructions = Instructions ?? "",
+                Lore = Lore ?? "",
+                Rules = Rules ?? "",
+                Inclination = Inclination ?? "",
+                CombatRole = CombatRoles.Normalize(CombatRole),
+                Voice = Voice ?? ""
+            };
+        }
+
+        public string Serialize()
+        {
+            return JsonConvert.SerializeObject(this, Formatting.Indented);
+        }
+
+        public static CharacterExport Parse(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            try
+            {
+                CharacterExport parsed = JsonConvert.DeserializeObject<CharacterExport>(json);
+                if (parsed == null) return null;
+                parsed.CombatRole = CombatRoles.Normalize(parsed.CombatRole);
+                return parsed;
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
         }
     }
 
@@ -290,6 +473,8 @@ namespace OfflineCompanionsAI
                 sb.AppendLine("Всегда отвечай на языке: " + Clean(language) + form + " Эта длина — предел, а не цель: если достаточно пары слов, не растягивай фразу.");
                 sb.AppendLine("Это история, которую вы проживаете вместе, а не меню команд. Принимая приказ, реагируй так, как сделал бы твой персонаж: своим голосом, характером, причудами или отсылкой к моменту или вашей общей истории. Разнообразь фразы, не повторяя шаблоны и не зачитывая приказ слово в слово.");
                 sb.AppendLine(ExplainOnlyWhenAsked);
+                string roleLine = CombatRoles.PromptLine(profile?.CombatRole);
+                if (roleLine != null) sb.AppendLine(roleLine);
                 if (autonomous) sb.AppendLine(Initiative.PromptLine);
                 if (emotes) sb.AppendLine(EmoteCatalog.Instructions);
                 sb.AppendLine("Ты волен свободно говорить о своей предыстории. О самой игре опирайся только на реальную обстановку ниже и не выдумывай предметов и событий.");
@@ -342,6 +527,8 @@ namespace OfflineCompanionsAI
                 sb.AppendLine("Responde siempre en " + Clean(language) + form + " Esa longitud es un límite, no un objetivo: si basta con pocas palabras, no alargues la frase.");
                 sb.AppendLine("Esto es una historia que viven juntos, no un menú de órdenes. Al aceptar una orden reacciona como lo haría tu personaje: con su voz, su humor, sus manías o algo del momento o de la historia que comparten. Varía tus frases, sin repetir fórmulas ni la orden palabra por palabra.");
                 sb.AppendLine(ExplainOnlyWhenAsked);
+                string roleLine = CombatRoles.PromptLine(profile?.CombatRole);
+                if (roleLine != null) sb.AppendLine(roleLine);
                 if (autonomous) sb.AppendLine(Initiative.PromptLine);
                 if (emotes) sb.AppendLine(EmoteCatalog.Instructions);
                 sb.AppendLine("Puedes hablar con libertad de tu historia. Sobre la partida, básate solo en la situación real de abajo y no inventes objetos ni hechos.");
@@ -394,6 +581,8 @@ namespace OfflineCompanionsAI
                 sb.AppendLine("Always reply in " + Clean(language) + form + " That length is a limit, not a goal: if a few words are enough, do not pad the sentence.");
                 sb.AppendLine("This is a story you live together, not a command menu. When accepting an order, react as your character would: with their voice, humor, quirks, or something about the moment or your shared history. Vary your lines without repeating stock phrases or the order word for word.");
                 sb.AppendLine(ExplainOnlyWhenAsked);
+                string roleLine = CombatRoles.PromptLine(profile?.CombatRole);
+                if (roleLine != null) sb.AppendLine(roleLine);
                 if (autonomous) sb.AppendLine(Initiative.PromptLine);
                 if (emotes) sb.AppendLine(EmoteCatalog.Instructions);
                 sb.AppendLine("You may speak freely about your backstory. Regarding the game, rely only on the actual situation below and do not invent items or events.");

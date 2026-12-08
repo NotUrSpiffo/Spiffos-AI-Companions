@@ -66,6 +66,7 @@ namespace OfflineCompanionsAI
         private static int _stanceHash;
         private static int _pickupHash;
         private static int _recoveringHash;
+        private static int _pendingStanceHash;
         private static int _savedStanceHash;
         private static int _savedPickupHash;
 
@@ -271,6 +272,7 @@ namespace OfflineCompanionsAI
             FieldInfo stance = setup == null ? null : AccessTools.Field(setup, "CombatStanceHash");
             FieldInfo pickup = setup == null ? null : AccessTools.Field(setup, "AutoPickupHash");
             FieldInfo recovering = recover == null ? null : AccessTools.Field(recover, "RecoveringHash");
+            FieldInfo pendingStance = recover == null ? null : AccessTools.Field(recover, "PendingStanceHash");
             FieldInfo savedStance = recover == null ? null : AccessTools.Field(recover, "RecoverStanceHash");
             FieldInfo savedPickup = recover == null ? null : AccessTools.Field(recover, "RecoverPickupHash");
             if (death == null || stance == null || pickup == null || recovering == null || savedStance == null || savedPickup == null)
@@ -281,6 +283,7 @@ namespace OfflineCompanionsAI
             _stanceHash = (int)stance.GetValue(null);
             _pickupHash = (int)pickup.GetValue(null);
             _recoveringHash = (int)recovering.GetValue(null);
+            _pendingStanceHash = pendingStance != null ? (int)pendingStance.GetValue(null) : 0;
             _savedStanceHash = (int)savedStance.GetValue(null);
             _savedPickupHash = (int)savedPickup.GetValue(null);
             harmony.Patch(death, prefix: Hook(nameof(RestoreBeforeDeath)));
@@ -291,10 +294,13 @@ namespace OfflineCompanionsAI
             ZNetView view = __instance.GetComponent<ZNetView>();
             if (view == null || !view.IsValid() || !view.IsOwner()) return;
             ZDO zdo = view.GetZDO();
-            if (zdo == null || !zdo.GetBool(_recoveringHash)) return;
+            if (zdo == null) return;
+            bool recovering = zdo.GetBool(_recoveringHash);
+            bool pending = _pendingStanceHash != 0 && zdo.GetBool(_pendingStanceHash);
+            if (!recovering && !pending) return;
             int stance = zdo.GetInt(_savedStanceHash);
             zdo.Set(_stanceHash, stance);
-            zdo.Set(_pickupHash, zdo.GetBool(_savedPickupHash, true));
+            if (recovering) zdo.Set(_pickupHash, zdo.GetBool(_savedPickupHash, true));
             Plugin.Log.LogInfo("[Postura] " + CompanionBridge.Name(__instance) + " ha muerto recién revivido: conserva la postura " + CompanionActions.StanceName(stance) + ".");
         }
 
@@ -1169,6 +1175,7 @@ namespace OfflineCompanionsAI
 
         private static MethodInfo _forceMelee;
         private static MethodInfo _forceRanged;
+        private static MethodInfo _forceMagic;
         private static FieldInfo _fightHumanoid;
         private static FieldInfo _fightCreature;
         private const float ToolSwapLogSeconds = 30f;
@@ -1185,6 +1192,7 @@ namespace OfflineCompanionsAI
             MethodInfo select = fight == null ? null : AccessTools.Method(fight, "SelectBestAttack");
             _forceMelee = fight == null ? null : AccessTools.Method(fight, "TryForceMeleeWeapon");
             _forceRanged = fight == null ? null : AccessTools.Method(fight, "TryForceRangedWeapon");
+            _forceMagic = fight == null ? null : AccessTools.Method(fight, "TryForceMagicWeapon");
             _fightHumanoid = fight == null ? null : AccessTools.Field(fight, "_humanoid");
             _fightCreature = fight == null ? null : AccessTools.Field(fight, "_targetCreature");
             if (select == null || _forceMelee == null || _forceRanged == null || _fightHumanoid == null || _fightCreature == null)
@@ -1211,9 +1219,26 @@ namespace OfflineCompanionsAI
                 var humanoid = _fightHumanoid.GetValue(__instance) as Humanoid;
                 if (humanoid == null || humanoid.InAttack()) return;
                 string tool = __result.m_shared.m_name;
-                // Su arma de cuerpo a cuerpo, o el arco, o los puños: cualquier cosa antes que no poder atacar.
-                if (!(bool)_forceMelee.Invoke(__instance, null) && !(bool)_forceRanged.Invoke(__instance, null))
-                    humanoid.UnequipItem(__result);
+                int stance = CompanionBridge.CombatStance(__instance);
+                int role = CompanionBridge.CombatRole(__instance);
+                bool swapped;
+                if (role == 3 && stance != 3)
+                {
+                    swapped = (_forceMagic != null && (bool)_forceMagic.Invoke(__instance, null))
+                        || (bool)_forceRanged.Invoke(__instance, null)
+                        || (bool)_forceMelee.Invoke(__instance, null);
+                }
+                else if ((stance == 2 || role == 2) && stance != 3)
+                {
+                    swapped = (bool)_forceRanged.Invoke(__instance, null)
+                        || (_forceMagic != null && (bool)_forceMagic.Invoke(__instance, null))
+                        || (bool)_forceMelee.Invoke(__instance, null);
+                }
+                else
+                {
+                    swapped = (bool)_forceMelee.Invoke(__instance, null) || (bool)_forceRanged.Invoke(__instance, null);
+                }
+                if (!swapped) humanoid.UnequipItem(__result);
                 __result = humanoid.GetCurrentWeapon();
                 float now = Time.time;
                 if (_toolSwapLogged.TryGetValue(__instance, out float last) && now - last < ToolSwapLogSeconds) return;

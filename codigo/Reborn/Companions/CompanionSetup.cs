@@ -57,6 +57,16 @@ public class CompanionSetup : MonoBehaviour
 
 	internal static readonly int CombatStanceHash = "HC_CombatStance".GetStableHashCode();
 
+	internal static readonly int CombatRoleHash = "HC_CombatRole".GetStableHashCode();
+
+	internal const int RoleAuto = 0;
+
+	internal const int RoleTank = 1;
+
+	internal const int RoleRanged = 2;
+
+	internal const int RoleMagic = 3;
+
 	internal static readonly int FollowHash = "HC_Follow".GetStableHashCode();
 
 	internal static readonly int TombstoneIdHash = "HC_TombstoneId".GetStableHashCode();
@@ -375,6 +385,32 @@ public class CompanionSetup : MonoBehaviour
 		return (_nview?.GetZDO()?.GetInt(CombatStanceHash)).GetValueOrDefault();
 	}
 
+	internal int GetCombatRole()
+	{
+		return (_nview?.GetZDO()?.GetInt(CombatRoleHash)).GetValueOrDefault();
+	}
+
+	internal void SetCombatRole(int role)
+	{
+		if (role < RoleAuto || role > RoleMagic)
+		{
+			role = RoleAuto;
+		}
+		_nview?.GetZDO()?.Set(CombatRoleHash, role);
+	}
+
+	internal bool WantsRangedWeapon()
+	{
+		int stance = GetCombatStance();
+		return stance == 2 || (stance != 3 && GetCombatRole() == RoleRanged);
+	}
+
+	internal bool WantsMagicWeapon()
+	{
+		int stance = GetCombatStance();
+		return stance != 2 && stance != 3 && GetCombatRole() == RoleMagic;
+	}
+
 	internal int AssignFormationSlot()
 	{
 		ZDO zDO = _nview?.GetZDO();
@@ -432,6 +468,32 @@ public class CompanionSetup : MonoBehaviour
 			}
 			UnequipMissingEquippedItems();
 			AutoEquipBest(SuppressAutoEquip);
+			EnsureConsistentHands();
+		}
+	}
+
+	private void EnsureConsistentHands()
+	{
+		if (_humanoid == null)
+		{
+			return;
+		}
+		ItemDrop.ItemData right = GetEquipSlot(_rightItemField);
+		ItemDrop.ItemData left = GetEquipSlot(_leftItemField);
+		if (right != null && left != null)
+		{
+			if (IsTwoHandedWeapon(right))
+			{
+				_humanoid.UnequipItem(left, triggerEquipEffects: false);
+			}
+			else if (IsTwoHandedWeapon(left))
+			{
+				_humanoid.UnequipItem(right, triggerEquipEffects: false);
+			}
+		}
+		if (_visEquip != null)
+		{
+			Humanoid_SetupVisEquipment_SyncHands_Patch.SyncHandVisuals(_humanoid, _visEquip);
 		}
 	}
 
@@ -601,7 +663,7 @@ public class CompanionSetup : MonoBehaviour
 		int actionModeSchema = zDO.GetInt(ActionModeSchemaHash);
 		bool follow = zDO.GetBool(FollowHash, defaultValue: true);
 		bool stayHome = zDO.GetBool(StayHomeHash);
-		bool autoPickup = zDO.GetBool(AutoPickupHash, defaultValue: true);
+		bool autoPickup = MHR_Recover.EffectiveAutoPickup(zDO);
 		bool wander = zDO.GetBool(WanderHash);
 		int num = zDO.GetInt(IsCommandableHash, 1);
 		int formationSlot = zDO.GetInt(FormationSlotHash, -1);
@@ -671,7 +733,7 @@ public class CompanionSetup : MonoBehaviour
 		}
 		bool flag = HasHomePosition();
 		Vector3 homePos = (flag ? GetHomePosition() : Vector3.zero);
-		int combatStance = zDO.GetInt(CombatStanceHash);
+		int combatStance = MHR_Recover.EffectiveCombatStance(zDO);
 		bool hasHomeBed = zDO.GetBool(HasHomeBedHash);
 		Vector3 vec = zDO.GetVec3(HomeBedPosHash, Vector3.zero);
 		CreateCompanionTombstone(text, vector, tombstoneId, prefabName, appearance, ownerId, actionMode, actionModeSchema, follow, stayHome, autoPickup, wander, num != 0, formationSlot, skillsSerialized, flag, homePos, combatStance, hasHomeBed, vec);
@@ -686,6 +748,7 @@ public class CompanionSetup : MonoBehaviour
 			CompanionAppearance a = (string.IsNullOrEmpty(text) ? CompanionAppearance.Default() : CompanionAppearance.Deserialize(text));
 			EnsureActionModeMigration();
 			ApplyAppearance(a);
+			Humanoid_SetupVisEquipment_SyncHands_Patch.SyncHandVisuals(_humanoid, _visEquip);
 			RestoreFollowTarget();
 			RestoreActionMode();
 			RestoreName();
@@ -984,6 +1047,14 @@ public class CompanionSetup : MonoBehaviour
 			}
 			return;
 		case 9:
+			if (!force)
+			{
+				FishController component6 = GetComponent<FishController>();
+				if (component6 != null && (component6.IsActive || component6.IsFollowingForFish))
+				{
+					return;
+				}
+			}
 			_ai.SetFollowTarget(null);
 			_ai.SetPatrolPoint();
 			if (CompanionsPlugin.LogDetailed)
@@ -1157,9 +1228,13 @@ public class CompanionSetup : MonoBehaviour
 		}
 		ItemDrop.ItemData itemData8 = GetEquipSlot(_rightItemField);
 		ItemDrop.ItemData itemData9 = GetEquipSlot(_leftItemField);
-		if (GetCombatStance() == 2 && (!(_combatAI != null) || !_combatAI.IsEngaged))
+		bool wantsMagic = WantsMagicWeapon();
+		bool wantsRanged = WantsRangedWeapon();
+		if ((wantsMagic || wantsRanged) && (!(_combatAI != null) || !_combatAI.IsEngaged))
 		{
-			ItemDrop.ItemData itemData10 = WeaponLogic.FindReadyBow(_humanoid, null);
+			ItemDrop.ItemData itemData10 = wantsMagic
+				? (WeaponLogic.FindBestMagicWeapon(_humanoid, null) ?? WeaponLogic.FindReadyBow(_humanoid, null))
+				: WeaponLogic.FindReadyBow(_humanoid, null);
 			if (itemData10 != null)
 			{
 				if (itemData9 != itemData10 && itemData8 != itemData10)
@@ -1175,7 +1250,18 @@ public class CompanionSetup : MonoBehaviour
 					QueueEquip(itemData10);
 					if (CompanionsPlugin.LogDetailed)
 					{
-						CompanionsPlugin.Log.LogDebug("[Setup] Ranged stance - queued the bow: \"" + (itemData10.m_shared?.m_name ?? "?") + "\"");
+						CompanionsPlugin.Log.LogDebug("[Setup] Ranged/Magic preference - queued: \"" + (itemData10.m_shared?.m_name ?? "?") + "\"");
+					}
+				}
+				else if (IsTwoHandedWeapon(itemData10))
+				{
+					if (itemData9 == itemData10 && itemData8 != null)
+					{
+						_humanoid.UnequipItem(itemData8, triggerEquipEffects: false);
+					}
+					else if (itemData8 == itemData10 && itemData9 != null)
+					{
+						_humanoid.UnequipItem(itemData9, triggerEquipEffects: false);
 					}
 				}
 				EquipBestArmor(itemData4, itemData5, itemData6, shoulder, utility, itemData7);
@@ -1189,9 +1275,10 @@ public class CompanionSetup : MonoBehaviour
 			CompanionsPlugin.Log.LogDebug($"[Setup] Weapon decision: use2H={flag} " + "desired=\"" + (itemData11?.m_shared?.m_name ?? "none") + "\" current=\"" + (itemData8?.m_shared?.m_name ?? "none") + "\" " + $"needsSwap={itemData11 != null && itemData8 != itemData11}");
 		}
 		bool num13 = _combatAI != null && _combatAI.IsEngaged;
-		bool flag2 = (itemData8 != null && itemData8.m_shared.m_itemType == ItemDrop.ItemData.ItemType.Bow) || (itemData9 != null && itemData9.m_shared.m_itemType == ItemDrop.ItemData.ItemType.Bow);
+		bool flag2 = (itemData8 != null && (WeaponLogic.BowLike(itemData8) || CompanionCombatAI.MHR_IsMagicWeapon(itemData8)))
+			|| (itemData9 != null && (WeaponLogic.BowLike(itemData9) || CompanionCombatAI.MHR_IsMagicWeapon(itemData9)));
 		bool flag3 = itemData8 != null && itemData8.m_shared.m_itemType == ItemDrop.ItemData.ItemType.Torch && _ai != null && _ai.WantsTorch;
-		if (!num13 && !flag3 && (!flag2 || GetCombatStance() != 2) && itemData11 != null && itemData8 != itemData11)
+		if (!num13 && !flag3 && (!flag2 || (!wantsRanged && !wantsMagic)) && itemData11 != null && itemData8 != itemData11)
 		{
 			if (itemData8 != null)
 			{
@@ -1246,6 +1333,14 @@ public class CompanionSetup : MonoBehaviour
 				CompanionsPlugin.Log.LogDebug("[Setup] Unequip left (2H in right): \"" + (itemData9.m_shared?.m_name ?? "?") + "\"");
 			}
 			_humanoid.UnequipItem(itemData9, triggerEquipEffects: false);
+		}
+		else if (flag5 && itemData8 != null)
+		{
+			if (CompanionsPlugin.LogDetailed)
+			{
+				CompanionsPlugin.Log.LogDebug("[Setup] Unequip right (2H/Bow in left): \"" + (itemData8.m_shared?.m_name ?? "?") + "\"");
+			}
+			_humanoid.UnequipItem(itemData8, triggerEquipEffects: false);
 		}
 		EquipBestArmor(itemData4, itemData5, itemData6, shoulder, utility, itemData7);
 	}

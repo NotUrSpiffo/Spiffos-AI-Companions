@@ -54,6 +54,11 @@ namespace OfflineCompanionsAI
                     "You are in passive stance: you do not attack enemies. If the player wants you to fight, change it with set_stance.",
                     "Ты в пассивной стойке: ты не атакуешь врагов. Если игрок хочет, чтобы ты сражался, смени её с помощью set_stance."));
             }
+            int roleCode = CompanionBridge.CombatRole(companion);
+            if (roleCode != 0)
+            {
+                sb.AppendLine(ModLang.Pick("Tu rol de combate: ", "Your combat role: ", "Твоя боевая роль: ") + CombatRoles.Label(CombatRoles.FromCode(roleCode)));
+            }
 
             sb.AppendLine(ModLang.Pick("Bioma: ", "Biome: ", "Биом: ") + player.GetCurrentBiome());
             if (EnvMan.instance != null)

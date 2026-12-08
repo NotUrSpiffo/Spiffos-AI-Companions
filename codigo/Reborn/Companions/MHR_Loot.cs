@@ -97,7 +97,7 @@ public static class MHR_Loot
 		CompanionAI companionAI = ((c != null) ? c.GetComponent<CompanionAI>() : null);
 		if (companionAI != null && s_state.TryGetValue(companionAI.GetInstanceID(), out var value))
 		{
-			return value.Current != null;
+			return value.Current != null || value.Queue.Count > 0;
 		}
 		return false;
 	}

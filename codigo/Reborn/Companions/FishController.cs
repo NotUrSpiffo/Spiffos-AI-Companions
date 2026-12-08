@@ -97,7 +97,7 @@ public class FishController : MonoBehaviour
 
 	private Vector3 _shoreFor;
 
-	private const float WadeDepth = 0.8f;
+	private const float WadeDepth = 0.35f;
 
 	private readonly Dictionary<Vector3Int, int> _falls = new Dictionary<Vector3Int, int>();
 
@@ -113,6 +113,8 @@ public class FishController : MonoBehaviour
 
 	private bool _rodOut;
 
+	private bool _followingForFish;
+
 	public bool IsActive
 	{
 		get
@@ -125,6 +127,18 @@ public class FishController : MonoBehaviour
 		}
 	}
 
+	internal bool IsFollowingForFish
+	{
+		get
+		{
+			if (GetMode() == 9)
+			{
+				return _followingForFish;
+			}
+			return false;
+		}
+	}
+
 	internal static string LastBait(Character c)
 	{
 		return ((c != null) ? c.GetComponent<FishController>() : null)?._bait;
@@ -132,12 +146,35 @@ public class FishController : MonoBehaviour
 
 	public void NotifyActionModeChanged()
 	{
-		ReelOff();
-		_state = FishState.Idle;
+		InterruptFishing(restoreGear: true, resetScanFast: false);
+		_followingForFish = false;
 		_hasAnchor = false;
 		_scanTimer = 0f;
 		_lastSpeechTime = 0f;
-		RestoreGear();
+	}
+
+	private void InterruptFishing(bool restoreGear, bool resetScanFast)
+	{
+		ReelOff();
+		MHR_FishingFloat.DestroyOf(_character);
+		_hooked = null;
+		_hookedName = null;
+		_retrieving = false;
+		_fish = null;
+		if (_state != FishState.Idle)
+		{
+			_state = FishState.Idle;
+			_ai?.StopMoving();
+			MHR_Mover.Release(_ai);
+		}
+		if (restoreGear && _rodOut)
+		{
+			RestoreGear();
+		}
+		if (resetScanFast)
+		{
+			_scanTimer = 0.5f;
+		}
 	}
 
 	private int GetMode()
@@ -164,11 +201,10 @@ public class FishController : MonoBehaviour
 		}
 		if (GetMode() != 9)
 		{
-			if (_state != FishState.Idle || _rodOut)
+			if (_state != FishState.Idle || _rodOut || _followingForFish)
 			{
-				ReelOff();
-				_state = FishState.Idle;
-				RestoreGear();
+				InterruptFishing(restoreGear: true, resetScanFast: false);
+				_followingForFish = false;
 			}
 			_hasAnchor = false;
 			return;
@@ -189,14 +225,21 @@ public class FishController : MonoBehaviour
 		}
 		else if (_combatAI != null && _combatAI.IsEngaged)
 		{
-			if (_state != FishState.Idle || _rodOut)
+			if (_state != FishState.Idle || _rodOut || _followingForFish)
 			{
-				ReelOff();
-				_state = FishState.Idle;
-				RestoreGear();
+				InterruptFishing(restoreGear: true, resetScanFast: true);
+				_followingForFish = false;
 			}
 		}
-		else if (!MHR_ToolKeeper.IsBusy(this) && !MHR_Loot.Active(this) && !MHR_JobRules.OrderPending(this))
+		else if (MHR_ToolKeeper.IsBusy(this) || MHR_Loot.Active(this) || MHR_JobRules.OrderPending(this))
+		{
+			if (_state != FishState.Idle || _rodOut || _followingForFish)
+			{
+				InterruptFishing(restoreGear: false, resetScanFast: true);
+				_followingForFish = false;
+			}
+		}
+		else
 		{
 			switch (_state)
 			{
@@ -224,7 +267,7 @@ public class FishController : MonoBehaviour
 
 	private static float Radius()
 	{
-		return ModConfig.FishScanRadius?.Value ?? 30f;
+		return ModConfig.FishScanRadius?.Value ?? 40f;
 	}
 
 	private void Enter(FishState s)
@@ -240,7 +283,11 @@ public class FishController : MonoBehaviour
 		{
 			return;
 		}
-		_scanTimer = 3f;
+		_scanTimer = (_followingForFish ? 2f : 3f);
+		if (_followingForFish && Flat(_anchor, transform.position) > 6f)
+		{
+			_anchor = transform.position;
+		}
 		FishCatalog.Ensure();
 		if (FindRod() == null)
 		{
@@ -249,6 +296,7 @@ public class FishController : MonoBehaviour
 		}
 		if (PackFull())
 		{
+			_followingForFish = false;
 			if (_setup.HasHomePosition() && MHR_ToolKeeper.NearHome(_setup))
 			{
 				if (!(Time.time >= _nextUnloadTry))
@@ -271,6 +319,7 @@ public class FishController : MonoBehaviour
 					{
 						Log("Pack is full - taking the catch home");
 					}
+					_ai.SetFollowTarget(null);
 					MHR_Mover.Release(_ai);
 					Enter(FishState.GoingHome);
 				}
@@ -299,8 +348,34 @@ public class FishController : MonoBehaviour
 				Say("hc_speech_fish_no_water");
 			}
 			CompanionStatus.WhyRotate(this, _whyItems);
+			bool noFishHere = why != null && (why.StartsWith("no fish") || why.StartsWith("no bank"));
+			Player owner = MHR_Owner.Of(this);
+			if (noFishHere && owner != null && !owner.IsDead() && _setup != null && (_setup.GetFollow() || Vector3.Distance(transform.position, owner.transform.position) <= 80f))
+			{
+				if (!_followingForFish)
+				{
+					_followingForFish = true;
+					if (CompanionsPlugin.LogNormal)
+					{
+						Log("No fish within " + Radius().ToString("F0") + " m - following player to find more");
+					}
+				}
+				_anchor = transform.position;
+				GameObject ownerGo = MHR_Owner.Go(this);
+				if (ownerGo != null && _ai.GetFollowTarget() != ownerGo)
+				{
+					MHR_Mover.Release(_ai);
+					_ai.SetFollowTarget(ownerGo);
+				}
+			}
 			return;
 		}
+		if (_followingForFish)
+		{
+			_followingForFish = false;
+			_anchor = transform.position;
+		}
+		_ai.SetFollowTarget(null);
 		_castTries = 0;
 		if (!_foodLogged)
 		{
@@ -521,7 +596,7 @@ public class FishController : MonoBehaviour
 				}
 				Vector3 p = _anchor + new Vector3(num3, 0f, num4);
 				float num5 = Level(p, num2);
-				if (!Top(p, num5, out var top) || top.y < num5 - 0.8f || top.y > num5 + 10f)
+				if (!Top(p, num5, out var top) || top.y < num5 - WadeDepth || top.y > num5 + 10f)
 				{
 					continue;
 				}
@@ -529,7 +604,7 @@ public class FishController : MonoBehaviour
 				bool flag = true;
 				for (int i = 0; (i < 4) & flag; i++)
 				{
-					flag = Top(top + Quaternion.Euler(0f, (float)i * 90f, 0f) * Vector3.forward * 0.3f, num5, out var top2) && Mathf.Abs(top2.y - top.y) < 0.4f && top2.y > num5 - 0.8f;
+					flag = Top(top + Quaternion.Euler(0f, (float)i * 90f, 0f) * Vector3.forward * 0.3f, num5, out var top2) && Mathf.Abs(top2.y - top.y) < 0.4f && top2.y > num5 - WadeDepth;
 				}
 				if (!flag)
 				{
@@ -640,7 +715,7 @@ public class FishController : MonoBehaviour
 			float num2 = Flat(item.Stand, vector);
 			if (!(num2 < 2f) && !(num2 > 20f))
 			{
-				float num3 = Flat(position2, item.Stand) + num2 * 1.5f + (item.Wet ? 10f : 0f);
+				float num3 = Flat(position2, item.Stand) + num2 * 1.5f + (item.Wet ? 20f : 0f);
 				if (!(num3 >= num) && !Physics.Linecast(item.Stand + Vector3.up * 1.6f, vector + Vector3.up * 0.3f, LayerMask.GetMask("Default", "static_solid", "piece", "terrain")))
 				{
 					num = num3;
@@ -748,6 +823,7 @@ public class FishController : MonoBehaviour
 			{
 				Log("Can't get to the bank by the " + _fishName + " - trying another");
 			}
+			_badSpot[Cell(_stand)] = Time.time + 120f;
 			_skip[_fish.GetInstanceID()] = Time.time + 120f;
 			MHR_Mover.Release(_ai);
 			Enter(FishState.Idle);

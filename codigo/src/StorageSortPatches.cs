@@ -98,14 +98,26 @@ namespace OfflineCompanionsAI
                 bool home = setup != null && setup.HasHomePosition() && MHR_ToolKeeper.NearHome(setup);
                 List<Container> near = home ? MHR_Chests.Near(setup.GetHomePosition(), 50f) : MHR_Chests.Near(position, 30f);
                 // Si no hay cofre adecuado sigue el de Offline Companions, para no parar el trabajo.
+                // Permite apilar en cofres llenos de huecos si ya tienen una pila parcial de alguno de los objetos.
                 Container pick = StorageSort.Choose(near, carried, position, chest =>
-                    chest.GetInventory().HaveEmptySlot() && MHR_Chests.Usable(chest, h) && MHR_Chests.CanReach(position, chest));
+                    HasRoomForAny(chest.GetInventory(), carried) && MHR_Chests.Usable(chest, h) && MHR_Chests.CanReach(position, chest));
                 if (pick != null) __result = pick;
             }
             catch (System.Exception ex)
             {
                 Plugin.Log.LogWarning("Guardar lo recolectado por tipo: " + ex.Message);
             }
+        }
+
+        private static bool HasRoomForAny(Inventory inv, List<ItemDrop.ItemData> items)
+        {
+            if (inv == null) return false;
+            if (inv.HaveEmptySlot()) return true;
+            for (int i = 0; i < items.Count; i++)
+            {
+                if (items[i] != null && inv.CanAddItem(items[i], 1)) return true;
+            }
+            return false;
         }
 
         private static void HarvestByKind(FarmController __instance, ref Container __result)
@@ -122,7 +134,7 @@ namespace OfflineCompanionsAI
                     if (__instance.IsCropItem(item)) carried.Add(item);
                 }
                 Container pick = StorageSort.Choose(chests, carried, __instance.transform.position, chest =>
-                    !(bool)_farmSkipChest.Invoke(__instance, new object[] { chest }) && chest.GetInventory().GetEmptySlots() > 0);
+                    !(bool)_farmSkipChest.Invoke(__instance, new object[] { chest }) && HasRoomForAny(chest.GetInventory(), carried));
                 if (pick != null) __result = pick;
             }
             catch (System.Exception ex)

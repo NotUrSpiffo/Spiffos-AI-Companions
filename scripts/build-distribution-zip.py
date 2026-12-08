@@ -59,8 +59,8 @@ def main() -> int:
         data.decode("utf-8")
     payloads = {dst: git_bytes(commit, src) for src, dst in COMMIT_FILES.items()}
     dll = payloads["install/BepInEx/plugins/SpiffoAiCompanions.dll"]
-    if b"\x060.28.0" not in dll or b"0.27.5" in dll:
-        print("DLL is not the 0.28.0 assembly", file=sys.stderr)
+    if b"\x060.29.0" not in dll or b"0.28.0" in dll:
+        print("DLL is not the 0.29.0 assembly", file=sys.stderr)
         return 1
     payloads.update(texts)
     dest.parent.mkdir(parents=True, exist_ok=True)

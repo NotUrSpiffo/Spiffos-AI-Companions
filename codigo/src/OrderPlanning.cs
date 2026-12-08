@@ -212,6 +212,136 @@ namespace OfflineCompanionsAI
             return FoodWords.Contains(Stem(wanted));
         }
 
+        private static readonly HashSet<string> CookQualifiers = new HashSet<string>
+        {
+            "asado", "asada", "asados", "asadas",
+            "cocido", "cocida", "cocidos", "cocidas",
+            "cocinado", "cocinada", "cocinados", "cocinadas",
+            "parrilla", "frito", "frita", "horneado", "horneada",
+            "grilled", "roasted", "cooked", "baked",
+            "жареныи", "жареная", "жареное", "приготовленныи", "приготовленная", "приготовленное", "вареныи", "вареная"
+        };
+
+        private static readonly HashSet<string> CookFillers = new HashSet<string>
+        {
+            "a", "al", "la", "el", "los", "las", "de", "del", "con", "en", "un", "una", "the", "some"
+        };
+
+        /// <summary>
+        /// Resuelve un nombre pedido al prefab de una comida cocinable: primero exacto, luego equivalencia de
+        /// calificativos de cocción ("pescado asado" / "pescado cocido" -> "Pescado cocinado"), luego plato cocinado
+        /// simple si solo se nombró el ingrediente ("pescado" -> FishCooked), y finalmente coincidencia parcial.
+        /// </summary>
+        public static string ResolveFood(string wanted, IDictionary<string, string> foods)
+        {
+            if (string.IsNullOrWhiteSpace(wanted) || foods == null || foods.Count == 0) return null;
+            string cleanWanted = wanted.Trim();
+            string normWanted = OrderIntent.Normalize(cleanWanted);
+            string cookWanted = CanonicalCookForm(cleanWanted);
+            string cookWantedWithCooked = cookWanted.Length > 0 && !cookWanted.Contains("cooked") ? cookWanted + " cooked" : cookWanted;
+
+            string cookMatch = null;
+            string bareCookedMatch = null;
+            string partial = null;
+            int partialScore = int.MaxValue;
+
+            foreach (KeyValuePair<string, string> food in foods)
+            {
+                if (string.Equals(food.Key, cleanWanted, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(food.Value, cleanWanted, StringComparison.OrdinalIgnoreCase)
+                    || OrderIntent.Normalize(food.Value) == normWanted)
+                {
+                    return food.Key;
+                }
+
+                string cookLabel = CanonicalCookForm(food.Value);
+                string cookKey = CanonicalCookForm(SplitCamelCase(food.Key));
+                if (cookMatch == null && cookWanted.Length > 0 && (cookLabel == cookWanted || cookKey == cookWanted || SameWordSet(cookLabel, cookWanted) || SameWordSet(cookKey, cookWanted)))
+                {
+                    cookMatch = food.Key;
+                }
+
+                if (bareCookedMatch == null && cookWantedWithCooked != cookWanted
+                    && (cookLabel == cookWantedWithCooked || SameWordSet(cookLabel, cookWantedWithCooked) || SameWordSet(cookKey, cookWantedWithCooked)))
+                {
+                    bareCookedMatch = food.Key;
+                }
+
+                bool sub = food.Value.IndexOf(cleanWanted, StringComparison.OrdinalIgnoreCase) >= 0
+                    || cleanWanted.IndexOf(food.Value, StringComparison.OrdinalIgnoreCase) >= 0
+                    || food.Key.IndexOf(cleanWanted, StringComparison.OrdinalIgnoreCase) >= 0
+                    || Matches(food.Value, cleanWanted)
+                    || Matches(food.Key, cleanWanted);
+                if (sub)
+                {
+                    // Entre varias coincidencias parciales, prioriza la más directa (plato cocinado simple y nombre más corto).
+                    bool looksSimpleCooked = food.Key.IndexOf("Cooked", StringComparison.OrdinalIgnoreCase) >= 0
+                        || food.Key.IndexOf("Grilled", StringComparison.OrdinalIgnoreCase) >= 0;
+                    int score = (looksSimpleCooked ? 0 : 100) + (food.Value?.Length ?? 0);
+                    if (score < partialScore)
+                    {
+                        partialScore = score;
+                        partial = food.Key;
+                    }
+                }
+            }
+            return cookMatch ?? bareCookedMatch ?? partial;
+        }
+
+        private static string CanonicalCookForm(string text)
+        {
+            string norm = OrderIntent.Normalize(text);
+            if (norm.Length == 0) return "";
+            string[] parts = norm.Split(' ');
+            var tokens = new List<string>();
+            bool hasCooked = false;
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string w = parts[i];
+                if (w.Length == 0 || CookFillers.Contains(w)) continue;
+                if (CookQualifiers.Contains(w))
+                {
+                    if (!hasCooked)
+                    {
+                        tokens.Add("cooked");
+                        hasCooked = true;
+                    }
+                    continue;
+                }
+                tokens.Add(w);
+            }
+            return string.Join(" ", tokens.ToArray());
+        }
+
+        private static bool SameWordSet(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+            string[] wa = a.Split(' ');
+            string[] wb = b.Split(' ');
+            if (wa.Length != wb.Length) return false;
+            Array.Sort(wa, StringComparer.Ordinal);
+            Array.Sort(wb, StringComparer.Ordinal);
+            for (int i = 0; i < wa.Length; i++)
+            {
+                if (wa[i] != wb[i]) return false;
+            }
+            return true;
+        }
+
+        private static string SplitCamelCase(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return "";
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c == '_') { sb.Append(' '); continue; }
+                if (i > 0 && char.IsUpper(c) && char.IsLower(text[i - 1])) sb.Append(' ');
+                sb.Append(c);
+            }
+            return sb.ToString();
+        }
+
         /// <summary>
         /// El objeto que el jugador nombra con todas sus letras, entre los que se dan como nombre y sus etiquetas en los
         /// tres idiomas. Si un nombre contiene a otro ("madera resistente" y "madera"), gana el más largo. Null si no nombra
@@ -282,11 +412,12 @@ namespace OfflineCompanionsAI
     {
         public const int Kinds = 3;
         public const int SharePercent = 20;
+        public const int MaxAutoShare = 10;
 
-        /// <summary>Al menos una, para que pueda comer aunque quede poca.</summary>
+        /// <summary>Al menos una, para que pueda comer aunque quede poca, y con tope razonable para no vaciar cofres grandes.</summary>
         public static int ShareOf(int stock)
         {
-            return stock <= 0 ? 0 : (stock * SharePercent + 99) / 100;
+            return stock <= 0 ? 0 : Math.Min(MaxAutoShare, (stock * SharePercent + 99) / 100);
         }
 
         /// <summary>
@@ -366,6 +497,24 @@ namespace OfflineCompanionsAI
             "стой здесь", "останься", "останься здесь", "оставайся здесь", "жди здесь", "подожди здесь", "жди меня здесь", "держи позицию", "ни с места", "жди тут", "оставайся тут"
         );
 
+        private static readonly HashSet<string> BoardShip = BuildNormalizedSet(
+            // Español
+            "sube al barco", "suban al barco", "subanse al barco", "al barco", "sube a la barca", "suban a la barca", "aborden el barco", "suban al bote", "sube al bote",
+            // English
+            "board the ship", "board ship", "board the boat", "get on the boat", "get on the ship", "get aboard", "all aboard", "hop on the boat",
+            // Русский
+            "на корабль", "поднимись на корабль", "поднимитесь на корабль", "садись в лодку", "садитесь в лодку", "в лодку", "на борт"
+        );
+
+        private static readonly HashSet<string> DisembarkShip = BuildNormalizedSet(
+            // Español
+            "baja del barco", "bajan del barco", "bajen del barco", "bajense del barco", "sal del barco", "salgan del barco", "baja de la barca", "bajen de la barca",
+            // English
+            "get off the boat", "get off the ship", "leave the ship", "leave the boat", "disembark",
+            // Русский
+            "сойди с корабля", "сойдите с корабля", "выходи из лодки", "выходите из лодки", "на берег"
+        );
+
         private static readonly HashSet<string> Everyone = BuildNormalizedSet(
             "todos", "todas", "equipo", "chicos",
             "everyone", "all", "team", "guys", "everybody",
@@ -411,10 +560,17 @@ namespace OfflineCompanionsAI
                 }
             }
 
-            string tool = ComeHere.Contains(clean) ? "come_here" : Stop.Contains(clean) ? "cancel_orders" : Stay.Contains(clean) ? "set_follow" : null;
+            bool board = BoardShip.Contains(clean);
+            bool disembark = !board && DisembarkShip.Contains(clean);
+            string tool = ComeHere.Contains(clean) ? "come_here"
+                : Stop.Contains(clean) ? "cancel_orders"
+                : Stay.Contains(clean) ? "set_follow"
+                : (board || disembark) ? "board_ship"
+                : null;
             if (tool == null) return null;
             var args = new Newtonsoft.Json.Linq.JObject();
             if (tool == "set_follow") args["follow"] = false;
+            if (disembark) args["disembark"] = true;
             if (who != null) args["who"] = who;
             return new ToolCall { Id = "respaldo", Name = tool, Arguments = args.ToString(Newtonsoft.Json.Formatting.None) };
         }
@@ -529,16 +685,76 @@ namespace OfflineCompanionsAI
         public string Item;
         public int Count;
         public int MaxStack = 1;
+        public string Category = "";
     }
 
     /// <summary>Lo que se sabe de un cofre al decidir adónde llevar las cosas.</summary>
     public sealed class ChestSpace
     {
+        public const string OtherCategory = "otro";
+
         public int Id;
         public float Distance;
         public int FreeSlots;
+        public int TotalStacks;
         public readonly HashSet<string> Holds = new HashSet<string>();
         public readonly Dictionary<string, int> RoomInStacks = new Dictionary<string, int>();
+        public readonly Dictionary<string, int> CategoryStacks = new Dictionary<string, int>();
+
+        public bool IsEmpty => TotalStacks == 0 && Holds.Count == 0;
+
+        /// <summary>Categoría dominante del cofre (excluyendo "otro"), o null si es mixto o vacío.</summary>
+        public string DominantCategory()
+        {
+            if (TotalStacks <= 0 || CategoryStacks.Count == 0) return null;
+            string top = null;
+            int topCount = 0;
+            int otherCategorized = 0;
+            foreach (KeyValuePair<string, int> kv in CategoryStacks)
+            {
+                if (string.IsNullOrEmpty(kv.Key) || kv.Key == OtherCategory) continue;
+                if (kv.Value > topCount)
+                {
+                    otherCategorized += topCount;
+                    top = kv.Key;
+                    topCount = kv.Value;
+                }
+                else
+                {
+                    otherCategorized += kv.Value;
+                }
+            }
+            if (top == null || topCount <= 0) return null;
+            if (topCount * 3 >= TotalStacks * 2) return top;
+            if (otherCategorized == 0 && topCount * 2 >= TotalStacks) return top;
+            return null;
+        }
+
+        /// <summary>True si el cofre está dedicado a una sola categoría dominante o a un único objeto.</summary>
+        public bool IsDedicated(out string dedicatedCategory)
+        {
+            dedicatedCategory = DominantCategory();
+            if (dedicatedCategory != null) return true;
+            return Holds.Count == 1 && TotalStacks > 0;
+        }
+
+        /// <summary>True si el objeto encaja en este cofre sin contaminar cofres dedicados a otra cosa.</summary>
+        public bool AcceptsItem(string item, string category)
+        {
+            if (IsEmpty) return true;
+            string dom = DominantCategory();
+            if (dom != null)
+            {
+                if (string.IsNullOrEmpty(category)) return Holds.Contains(item) || FreeSlots > 0;
+                return category == dom;
+            }
+            if (Holds.Count == 1 && TotalStacks > 0)
+            {
+                if (string.IsNullOrEmpty(category)) return Holds.Contains(item) || FreeSlots > 0;
+                return Holds.Contains(item);
+            }
+            return true;
+        }
     }
 
     /// <summary>Un viaje a un cofre, llevando solo esos objetos.</summary>
@@ -549,19 +765,24 @@ namespace OfflineCompanionsAI
     }
 
     /// <summary>
-    /// Decide adónde lleva lo que tiene que guardar: primero al cofre donde ya hay más de lo que lleva, y lo que no tenga
-    /// sitio en ninguno así, al cofre más cercano con huecos. El juego deja en la mochila lo que no cabe, sin avisar.
+    /// Decide adónde lleva lo que tiene que guardar respetando la organización de los cofres:
+    /// 1) cofre compatible que ya tiene el mismo objeto, 2) cofre compatible de la misma categoría,
+    /// 3) cofre vacío (una sola categoría por viaje), 4) cofre mixto no dedicado.
+    /// Nunca mete objetos de otra categoría en un cofre dedicado (p. ej. chatarra o flechas en un cofre de madera).
     /// </summary>
     public static class StorePlanner
     {
         public static StoreTrip Next(IList<CarriedStack> carried, IList<ChestSpace> chests, ICollection<int> refused)
         {
+            if (carried == null || carried.Count == 0 || chests == null || chests.Count == 0) return null;
+
+            // Nivel 1: cofre compatible que ya contiene el mismo objeto.
             ChestSpace best = null;
             HashSet<string> bestItems = null;
             foreach (ChestSpace chest in chests)
             {
                 if (refused != null && refused.Contains(chest.Id)) continue;
-                HashSet<string> items = WhatFits(carried, chest, true);
+                HashSet<string> items = WhatFitsMatching(carried, chest, (stack, c) => c.Holds.Contains(stack.Item) && c.AcceptsItem(stack.Item, stack.Category));
                 if (items.Count == 0) continue;
                 if (best == null || items.Count > bestItems.Count || (items.Count == bestItems.Count && chest.Distance < best.Distance))
                 {
@@ -571,10 +792,71 @@ namespace OfflineCompanionsAI
             }
             if (best != null) return new StoreTrip { Chest = best.Id, Items = bestItems };
 
+            // Nivel 2: cofre compatible de la misma categoría (con huecos libres).
+            int bestCatStacks = 0;
+            foreach (ChestSpace chest in chests)
+            {
+                if (refused != null && refused.Contains(chest.Id) || chest.FreeSlots <= 0 || chest.IsEmpty) continue;
+                string dom = chest.DominantCategory();
+                HashSet<string> items = WhatFitsMatching(carried, chest, (stack, c) =>
+                {
+                    if (string.IsNullOrEmpty(stack.Category) || stack.Category == ChestSpace.OtherCategory) return false;
+                    if (!c.AcceptsItem(stack.Item, stack.Category)) return false;
+                    if (dom != null) return dom == stack.Category;
+                    return c.CategoryStacks.TryGetValue(stack.Category, out int cnt) && cnt > 0;
+                });
+                if (items.Count == 0) continue;
+                int catStacks = 0;
+                var countedCats = new HashSet<string>();
+                foreach (CarriedStack stack in carried)
+                {
+                    if (items.Contains(stack.Item) && !string.IsNullOrEmpty(stack.Category) && countedCats.Add(stack.Category))
+                    {
+                        chest.CategoryStacks.TryGetValue(stack.Category, out int cnt);
+                        catStacks += cnt;
+                    }
+                }
+                bool better = best == null
+                    || catStacks > bestCatStacks
+                    || (catStacks == bestCatStacks && items.Count > bestItems.Count)
+                    || (catStacks == bestCatStacks && items.Count == bestItems.Count && chest.Distance < best.Distance);
+                if (better)
+                {
+                    best = chest;
+                    bestItems = items;
+                    bestCatStacks = catStacks;
+                }
+            }
+            if (best != null) return new StoreTrip { Chest = best.Id, Items = bestItems };
+
+            // Nivel 3: cofre vacío (agrupa solo la categoría del primer objeto para mantenerlo ordenado).
+            string firstCat = carried[0].Category;
+            string firstItem = carried[0].Item;
+            foreach (ChestSpace chest in chests)
+            {
+                if (refused != null && refused.Contains(chest.Id) || chest.FreeSlots <= 0 || !chest.IsEmpty) continue;
+                HashSet<string> items = string.IsNullOrEmpty(firstCat)
+                    ? WhatFits(carried, chest, false)
+                    : WhatFitsMatching(carried, chest, (stack, _) =>
+                        firstCat == ChestSpace.OtherCategory ? stack.Item == firstItem : stack.Category == firstCat);
+                if (items.Count == 0) continue;
+                if (best == null || chest.Distance < best.Distance)
+                {
+                    best = chest;
+                    bestItems = items;
+                }
+            }
+            if (best != null) return new StoreTrip { Chest = best.Id, Items = bestItems };
+
+            // Nivel 4: cofre mixto (nunca uno dedicado a otra categoría o a un solo objeto).
             foreach (ChestSpace chest in chests)
             {
                 if (refused != null && refused.Contains(chest.Id) || chest.FreeSlots <= 0) continue;
-                HashSet<string> items = WhatFits(carried, chest, false);
+                HashSet<string> items = WhatFitsMatching(carried, chest, (stack, c) =>
+                {
+                    if (string.IsNullOrEmpty(stack.Category)) return true;
+                    return !c.IsDedicated(out _) && c.AcceptsItem(stack.Item, stack.Category);
+                });
                 if (items.Count == 0) continue;
                 if (best == null || chest.Distance < best.Distance)
                 {
@@ -585,15 +867,14 @@ namespace OfflineCompanionsAI
             return best == null ? null : new StoreTrip { Chest = best.Id, Items = bestItems };
         }
 
-        /// <summary>Qué le cabe, aunque sea en parte: lo que sobre de una pila se queda en la mochila para el viaje siguiente.</summary>
-        public static HashSet<string> WhatFits(IList<CarriedStack> carried, ChestSpace chest, bool onlyWhatItHolds)
+        private static HashSet<string> WhatFitsMatching(IList<CarriedStack> carried, ChestSpace chest, Func<CarriedStack, ChestSpace, bool> predicate)
         {
             var items = new HashSet<string>();
             var room = new Dictionary<string, int>(chest.RoomInStacks);
             int free = chest.FreeSlots;
             foreach (CarriedStack stack in carried)
             {
-                if (onlyWhatItHolds && !chest.Holds.Contains(stack.Item)) continue;
+                if (!predicate(stack, chest)) continue;
                 room.TryGetValue(stack.Item, out int inStacks);
                 int left = stack.Count - inStacks;
                 room[stack.Item] = Math.Max(0, -left);
@@ -609,6 +890,12 @@ namespace OfflineCompanionsAI
                 items.Add(stack.Item);
             }
             return items;
+        }
+
+        /// <summary>Qué le cabe, aunque sea en parte: lo que sobre de una pila se queda en la mochila para el viaje siguiente.</summary>
+        public static HashSet<string> WhatFits(IList<CarriedStack> carried, ChestSpace chest, bool onlyWhatItHolds)
+        {
+            return WhatFitsMatching(carried, chest, (stack, c) => !onlyWhatItHolds || c.Holds.Contains(stack.Item));
         }
 
         public static int Units(IList<CarriedStack> carried)
@@ -1450,6 +1737,154 @@ namespace OfflineCompanionsAI
             if (elapsed < StartGrace) return SequenceStep.Wait;
             if (busy) return elapsed >= timeout ? SequenceStep.TimedOut : SequenceStep.Wait;
             return _queue.Count > 0 ? SequenceStep.StartNext : SequenceStep.Finished;
+        }
+    }
+
+    /// <summary>
+    /// Cálculo puro de espaciado seguro para plantar cultivos según las reglas reales de
+    /// Plant.HaveGrowSpace() de Valheim (OverlapSphere con m_growRadius contra colliders vecinos).
+    /// </summary>
+    public static class FarmSpacing
+    {
+        public const float ObstacleMargin = 0.08f;
+        public const float PlantSafetyMargin = 0.15f;
+
+        /// <summary>
+        /// Paso mínimo de cuadrícula entre plantas iguales para que ninguna se quede sin espacio
+        /// incluso con rotación aleatoria, terreno inclinado o colliders maduros (Pickable).
+        /// </summary>
+        public static float GridStep(float configSpacing, float growRadius, float colliderRadius)
+        {
+            float r = growRadius > 0f ? growRadius : 0.5f;
+            float col = colliderRadius > 0f ? colliderRadius : 0.15f;
+            float byCollider = r + col + PlantSafetyMargin;
+            float byGrow = r <= 1.0f ? r * 2f : r + 0.5f;
+            float minSafe = byCollider > byGrow ? byCollider : byGrow;
+            return configSpacing > minSafe ? configSpacing : minSafe;
+        }
+
+        /// <summary>
+        /// Distancia mínima centro-a-centro entre una planta nueva y una ya existente para que
+        /// AMBAS cumplan HaveGrowSpace() en Valheim.
+        /// </summary>
+        public static float MutualPlantDistance(
+            float newGrowRadius, float newColliderRadius,
+            float otherGrowRadius, float otherColliderRadius)
+        {
+            float nr = newGrowRadius > 0f ? newGrowRadius : 0.5f;
+            float nc = newColliderRadius > 0f ? newColliderRadius : 0.15f;
+            float or = otherGrowRadius > 0f ? otherGrowRadius : 0.5f;
+            float oc = otherColliderRadius > 0f ? otherColliderRadius : 0.15f;
+            float newNeeds = nr + oc + PlantSafetyMargin;
+            float otherNeeds = or + nc + PlantSafetyMargin;
+            float maxNeeds = newNeeds > otherNeeds ? newNeeds : otherNeeds;
+            float sameFloor = nr <= 1.0f && or <= 1.0f ? (nr + or) : 0f;
+            return maxNeeds > sameFloor ? maxNeeds : sameFloor;
+        }
+
+        /// <summary>
+        /// Radio de comprobación contra obstáculos no vegetales (cercas, rocas, paredes, piezas).
+        /// </summary>
+        public static float ObstacleCheckRadius(float growRadius)
+        {
+            float r = growRadius > 0f ? growRadius : 0.5f;
+            return r + ObstacleMargin;
+        }
+
+        /// <summary>
+        /// Radio de búsqueda para localizar plantas/brotes cercanos cuyo m_growRadius pueda verse
+        /// invadido por la planta nueva (incluye árboles cercanos de hasta 3 m de radio).
+        /// </summary>
+        public static float NeighborScanRadius(float newGrowRadius, float newColliderRadius)
+        {
+            float step = GridStep(0f, newGrowRadius, newColliderRadius);
+            float treeWatch = 3.0f + (newColliderRadius > 0f ? newColliderRadius : 0.15f) + PlantSafetyMargin;
+            return step > treeWatch ? step : treeWatch;
+        }
+    }
+
+    /// <summary>
+    /// Decisiones puras de fundición: priorización de hornos (alto horno / fundición) y elección
+    /// del mejor cofre de suministros para evitar viajes de 1 carbón o 1 mineral.
+    /// </summary>
+    public static class SmeltPlanner
+    {
+        public const int UrgentGroundDropBatch = 5;
+
+        public struct SourceChest
+        {
+            public int Index;
+            public int Count;
+            public float Distance;
+        }
+
+        /// <summary>
+        /// Elige el cofre más conveniente para tomar <paramref name="needed"/> unidades:
+        /// 1) Si hay cofres con al menos <paramref name="needed"/> unidades, elige el más cercano.
+        /// 2) Si ninguno llega a <paramref name="needed"/>, elige el que más unidades tenga (desempate por distancia).
+        /// </summary>
+        public static int PickSourceChest(IList<SourceChest> chests, int needed)
+        {
+            if (chests == null || chests.Count == 0) return -1;
+            int goal = needed > 0 ? needed : 1;
+
+            int bestFull = -1;
+            float bestFullDist = float.MaxValue;
+            int bestPartial = -1;
+            int bestPartialCount = -1;
+            float bestPartialDist = float.MaxValue;
+
+            for (int i = 0; i < chests.Count; i++)
+            {
+                SourceChest c = chests[i];
+                if (c.Count <= 0) continue;
+                if (c.Count >= goal)
+                {
+                    if (bestFull < 0 || c.Distance < bestFullDist)
+                    {
+                        bestFull = c.Index;
+                        bestFullDist = c.Distance;
+                    }
+                }
+                else if (bestPartial < 0
+                    || c.Count > bestPartialCount
+                    || (c.Count == bestPartialCount && c.Distance < bestPartialDist))
+                {
+                    bestPartial = c.Index;
+                    bestPartialCount = c.Count;
+                    bestPartialDist = c.Distance;
+                }
+            }
+
+            return bestFull >= 0 ? bestFull : bestPartial;
+        }
+
+        /// <summary>
+        /// Nivel de urgencia de un horno con combustible (menor = más urgente):
+        /// 0: tiene mineral en cola pero está parado por falta de combustible.
+        /// 1: vacío de mineral (puede empezar a fundir).
+        /// 2: fundiendo, le cabe más mineral.
+        /// 3: fundiendo, combustible por debajo de la mitad.
+        /// 4: bien surtido.
+        /// </summary>
+        public static int FurnaceUrgency(float fuel, int maxFuel, int fuelPerProduct, int queued, int maxOre)
+        {
+            int minFuel = fuelPerProduct > 0 ? fuelPerProduct : 1;
+            if (queued > 0 && fuel < minFuel) return 0;
+            if (queued == 0 && maxOre > 0) return 1;
+            if (queued < maxOre) return 2;
+            if (maxFuel > 0 && fuel < maxFuel * 0.5f) return 3;
+            return 4;
+        }
+
+        /// <summary>
+        /// Determina si conviene cargar combustible en un horno: nunca gastar carbón en un horno
+        /// vacío que no tiene mineral disponible para fundir.
+        /// </summary>
+        public static bool ShouldFuelFurnace(int queued, bool hasOreAvailable, float fuel, int maxFuel)
+        {
+            if (maxFuel <= 0 || fuel > maxFuel - 1) return false;
+            return queued > 0 || hasOreAvailable;
         }
     }
 }

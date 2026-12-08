@@ -96,6 +96,8 @@ public class CompanionAI : BaseAI
 
 	internal Container PendingDepositContainer;
 
+	internal bool PendingDepositDirect;
+
 	internal Humanoid PendingDepositHumanoid;
 
 	private float _pendingDepositTimeout;
@@ -336,10 +338,11 @@ public class CompanionAI : BaseAI
 		{
 			if (_depositChestOpen && PendingDepositContainer != null)
 			{
-				PendingDepositContainer.SetInUse(inUse: false);
+				MHR_Chests.Close(PendingDepositContainer);
 				_depositChestOpen = false;
 			}
 			PendingDepositContainer = null;
+			PendingDepositDirect = false;
 			PendingDepositHumanoid = null;
 			_depositQueue.Clear();
 			_depositCount = 0;
@@ -950,6 +953,7 @@ public class CompanionAI : BaseAI
 	internal void SetPendingDeposit(Container chest, Humanoid humanoid)
 	{
 		PendingDepositContainer = chest;
+		PendingDepositDirect = false;
 		PendingDepositHumanoid = humanoid;
 		_pendingDepositTimeout = 20f;
 		SetFollowTarget(null);
@@ -1492,7 +1496,9 @@ public class CompanionAI : BaseAI
 					_depositQueue.RemoveAt(0);
 					Inventory inventory = PendingDepositContainer.GetInventory();
 					Inventory inventory2 = PendingDepositHumanoid?.GetInventory();
-					if (inventory != null && inventory2 != null && inventory2.ContainsItem(item) && inventory.AddItem(item))
+					if (inventory != null && inventory2 != null && inventory2.ContainsItem(item)
+						&& (PendingDepositDirect || OfflineCompanionsAI.StorageSort.Accepts(inventory, item))
+						&& inventory.AddItem(item))
 					{
 						inventory2.RemoveItem(item);
 						_depositCount++;
@@ -1500,7 +1506,7 @@ public class CompanionAI : BaseAI
 				}
 				if (_depositQueue.Count == 0)
 				{
-					PendingDepositContainer.SetInUse(inUse: false);
+					MHR_Chests.Close(PendingDepositContainer);
 					_depositChestOpen = false;
 					if (_talk != null)
 					{
@@ -1513,12 +1519,7 @@ public class CompanionAI : BaseAI
 			{
 				Vector3 position2 = PendingDepositContainer.transform.position;
 				float num3 = Vector3.Distance(transform.position, position2);
-				if (num3 < 2f && !_depositChestOpen && MHR_Chests.CompanionHeld(PendingDepositContainer))
-				{
-					StopMoving();
-					LookAtPoint(position2);
-				}
-				else if (num3 < 2f && !_depositChestOpen && !MHR_Chests.Open(PendingDepositContainer))
+				if (num3 < 2f && !_depositChestOpen && !MHR_Chests.Open(PendingDepositContainer))
 				{
 					if (CompanionsPlugin.LogNormal)
 					{
@@ -1538,11 +1539,13 @@ public class CompanionAI : BaseAI
 					if (pendingDepositHumanoid != null)
 					{
 						Inventory inventory3 = pendingDepositHumanoid.GetInventory();
+						Inventory targetChestInv = PendingDepositContainer.GetInventory();
 						if (inventory3 != null)
 						{
 							foreach (ItemDrop.ItemData allItem in inventory3.GetAllItems())
 							{
-								if (!CompanionInteract.ShouldKeep(allItem, pendingDepositHumanoid))
+								if (!CompanionInteract.ShouldKeep(allItem, pendingDepositHumanoid)
+									&& (PendingDepositDirect || OfflineCompanionsAI.StorageSort.Accepts(targetChestInv, allItem)))
 								{
 									_depositQueue.Add(allItem);
 								}
@@ -1551,7 +1554,7 @@ public class CompanionAI : BaseAI
 					}
 					if (_depositQueue.Count == 0)
 					{
-						PendingDepositContainer.SetInUse(inUse: false);
+						MHR_Chests.Close(PendingDepositContainer);
 						_depositChestOpen = false;
 						if (_talk != null)
 						{
@@ -1606,7 +1609,7 @@ public class CompanionAI : BaseAI
 				UpdateHealBehavior(humanoid, dt);
 				return true;
 			}
-			if ((_setup?.GetCombatStance() ?? 0) != 2)
+			if (_setup == null || (!_setup.WantsRangedWeapon() && !_setup.WantsMagicWeapon()))
 			{
 				_healEquipTimer -= dt;
 				if (_healEquipTimer <= 0f && !m_character.InAttack())

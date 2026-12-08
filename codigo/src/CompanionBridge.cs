@@ -384,7 +384,22 @@ namespace OfflineCompanionsAI
 
         private static bool IsFood(ItemDrop.ItemData item)
         {
-            return item.m_shared.m_itemType == ItemDrop.ItemData.ItemType.Consumable && (item.m_shared.m_food > 0f || item.m_shared.m_foodStamina > 0f);
+            return item.m_shared.m_itemType == ItemDrop.ItemData.ItemType.Consumable
+                && (item.m_shared.m_food > 0f || item.m_shared.m_foodStamina > 0f || item.m_shared.m_foodEitr > 0f);
+        }
+
+        /// <summary>Solo comida cocinada o preparada (caldero, mesa de preparación, fogata, horno), sin ingredientes crudos ni bayas o miel.</summary>
+        public static bool IsPreparedFood(ItemDrop.ItemData item)
+        {
+            return Companions.CookCatalog.IsPreparedFood(item);
+        }
+
+        /// <summary>True si el prefab es comida cruda o ingrediente (zanahorias, frambuesas, miel, setas, etc.), no comida preparada.</summary>
+        public static bool IsRawFood(string prefabName)
+        {
+            if (string.IsNullOrEmpty(prefabName) || ObjectDB.instance == null) return false;
+            ItemDrop.ItemData data = ObjectDB.instance.GetItemPrefab(prefabName)?.GetComponent<ItemDrop>()?.m_itemData;
+            return data != null && IsFood(data) && !IsPreparedFood(data);
         }
 
         private static List<Container> UsableChests(Component companion)
@@ -398,7 +413,7 @@ namespace OfflineCompanionsAI
             return chests;
         }
 
-        private static Dictionary<string, FoodStock> FoodStocks(Component companion, List<Container> chests)
+        private static Dictionary<string, FoodStock> FoodStocks(Component companion, List<Container> chests, bool preparedOnly = false)
         {
             var stocks = new Dictionary<string, FoodStock>();
             FoodStock StockOf(ItemDrop.ItemData item)
@@ -415,7 +430,7 @@ namespace OfflineCompanionsAI
             {
                 foreach (ItemDrop.ItemData item in chest.GetInventory().GetAllItems())
                 {
-                    if (item.m_dropPrefab != null && IsFood(item)) StockOf(item).InChests += item.m_stack;
+                    if (item.m_dropPrefab != null && (preparedOnly ? IsPreparedFood(item) : IsFood(item))) StockOf(item).InChests += item.m_stack;
                 }
             }
             Inventory pack = companion.GetComponent<Humanoid>()?.GetInventory();
@@ -423,17 +438,17 @@ namespace OfflineCompanionsAI
             {
                 foreach (ItemDrop.ItemData item in pack.GetAllItems())
                 {
-                    if (item.m_dropPrefab != null && IsFood(item)) StockOf(item).Carried += item.m_stack;
+                    if (item.m_dropPrefab != null && (preparedOnly ? IsPreparedFood(item) : IsFood(item))) StockOf(item).Carried += item.m_stack;
                 }
             }
             return stocks;
         }
 
-        /// <summary>Por qué cofres pasar y qué coger de cada uno para llevar comida variada, del más cercano al más lejano.</summary>
+        /// <summary>Por qué cofres pasar y qué coger de cada uno para llevar comida preparada variada, del más cercano al más lejano.</summary>
         public static List<KeyValuePair<Container, Dictionary<string, int>>> PlanFoodTrip(Component companion, int total)
         {
             List<Container> chests = UsableChests(companion);
-            Dictionary<string, int> left = FoodPlan.Choose(FoodStocks(companion, chests).Values, total);
+            Dictionary<string, int> left = FoodPlan.Choose(FoodStocks(companion, chests, preparedOnly: true).Values, total);
 
             var stops = new List<KeyValuePair<Container, Dictionary<string, int>>>();
             foreach (Container chest in chests)
@@ -494,6 +509,102 @@ namespace OfflineCompanionsAI
                 string stay = stayOf != null && !string.IsNullOrEmpty(c.Id) ? stayOf(c.Id) : null;
                 return c.Name + ": " + c.Description + (string.IsNullOrEmpty(stay) ? "" : ", " + stay);
             });
+        }
+
+        /// <summary>Datos resumidos de todos los compañeros (cargados y lejanos/muertos) para el panel rápido de grupo.</summary>
+        public static List<PartyMemberInfo> PartyOverview(Player player, Func<string, string> stayOf, Func<string, int> savedRoleOf)
+        {
+            var members = new List<PartyMemberInfo>();
+            var seenIds = new HashSet<string>();
+
+            foreach (Component comp in AllCompanions())
+            {
+                if (comp == null || !IsMine(comp)) continue;
+                Character ch = comp.GetComponent<Character>();
+                if (ch == null) continue;
+                string id = PermanentId(comp);
+                if (!string.IsNullOrEmpty(id)) seenIds.Add(id);
+
+                bool dead = ch.GetHealth() <= 0f || ch.IsDead();
+                string stay = stayOf != null && !string.IsNullOrEmpty(id) ? stayOf(id) : null;
+                Companions.CompanionAI ai = comp.GetComponent<Companions.CompanionAI>();
+                string location;
+                if (ai != null && ai.IsOnShip)
+                {
+                    location = ModLang.Pick("en barco", "on ship", "на корабле");
+                }
+                else if (player != null)
+                {
+                    int dist = Mathf.RoundToInt(Vector3.Distance(player.transform.position, comp.transform.position));
+                    location = ModLang.Pick("a " + dist + " m", dist + " m away", "в " + dist + " м");
+                    if (!string.IsNullOrEmpty(stay)) location += " (" + stay + ")";
+                }
+                else
+                {
+                    location = stay ?? "";
+                }
+
+                string status = Status(comp);
+                if (string.IsNullOrEmpty(status))
+                {
+                    status = !string.IsNullOrEmpty(stay)
+                        ? stay
+                        : ModLang.Pick("libre / esperando", "idle / waiting", "свободен / ждёт");
+                }
+
+                int activeFood = ActiveFoodSlots(comp, out int maxSlots);
+                int role = CombatRole(comp);
+                if (role == 0 && savedRoleOf != null && !string.IsNullOrEmpty(id))
+                {
+                    int saved = savedRoleOf(id);
+                    if (saved != 0)
+                    {
+                        SetCombatRole(comp, saved);
+                        role = saved;
+                    }
+                }
+
+                members.Add(new PartyMemberInfo
+                {
+                    Companion = comp,
+                    Id = id,
+                    Name = Name(comp),
+                    Status = status,
+                    Location = location,
+                    Loaded = true,
+                    Dead = dead,
+                    Health = ch.GetHealth(),
+                    MaxHealth = ch.GetMaxHealth(),
+                    Stance = CombatStance(comp),
+                    Role = role,
+                    PreparedFoodCount = PreparedFoodCount(comp),
+                    ActiveFoodSlots = activeFood,
+                    MaxFoodSlots = maxSlots
+                });
+            }
+
+            foreach (RosterCompanion r in ReadRoster())
+            {
+                if (!string.IsNullOrEmpty(r.Id) && seenIds.Contains(r.Id)) continue;
+                string stay = stayOf != null && !string.IsNullOrEmpty(r.Id) ? stayOf(r.Id) : null;
+                bool dead = r.Description != null && (r.Description.IndexOf("muert", StringComparison.OrdinalIgnoreCase) >= 0
+                    || r.Description.IndexOf("dead", StringComparison.OrdinalIgnoreCase) >= 0
+                    || r.Description.IndexOf("погиб", StringComparison.OrdinalIgnoreCase) >= 0);
+                members.Add(new PartyMemberInfo
+                {
+                    Companion = null,
+                    Id = r.Id,
+                    Name = r.Name,
+                    Status = !string.IsNullOrEmpty(stay) ? stay : r.Description,
+                    Location = r.Where ?? "",
+                    Loaded = false,
+                    Dead = dead,
+                    Stance = 0,
+                    Role = savedRoleOf != null && !string.IsNullOrEmpty(r.Id) ? savedRoleOf(r.Id) : 0
+                });
+            }
+
+            return members;
         }
 
         /// <summary>Quienes siguen vivos pero en una zona que el juego tiene congelada: ninguna llamada puede moverlos.</summary>
@@ -1427,21 +1538,10 @@ namespace OfflineCompanionsAI
             foods[item] = ItemLabel(item);
         }
 
-        /// <summary>Resuelve el nombre pedido a una comida; primero exacto y, si no, por parte del nombre o sinónimo regional (ES Latino / ES España / EN).</summary>
+        /// <summary>Resuelve el nombre pedido a una comida; primero exacto y, si no, por equivalencia de cocción, parte del nombre o sinónimo.</summary>
         public static string FindFood(string wanted, Dictionary<string, string> foods)
         {
-            string partial = null;
-            foreach (KeyValuePair<string, string> food in foods)
-            {
-                if (string.Equals(food.Key, wanted, StringComparison.OrdinalIgnoreCase) || string.Equals(food.Value, wanted, StringComparison.OrdinalIgnoreCase)) return food.Key;
-                // También por el nombre interno o sinónimos (ES Latino / ES España / EN).
-                if (partial == null && (food.Value.IndexOf(wanted, StringComparison.OrdinalIgnoreCase) >= 0
-                    || wanted.IndexOf(food.Value, StringComparison.OrdinalIgnoreCase) >= 0
-                    || food.Key.IndexOf(wanted, StringComparison.OrdinalIgnoreCase) >= 0
-                    || ItemNames.Matches(food.Value, wanted)
-                    || ItemNames.Matches(food.Key, wanted))) partial = food.Key;
-            }
-            return partial;
+            return ItemNames.ResolveFood(wanted, foods);
         }
 
         public static string LabelOf(string prefab)
@@ -2258,6 +2358,9 @@ namespace OfflineCompanionsAI
                     case ActionKind.SetStance:
                         _setCombatStance.Invoke(companion, new object[] { action.Value });
                         return null;
+                    case ActionKind.SetRole:
+                        SetCombatRole(companion, action.Value);
+                        return null;
                     case ActionKind.SetHomeRadius:
                         if (!(bool)_hasHome.Invoke(companion, null)) return ModLang.Pick("Todavía no tiene un hogar fijado.", "Has no home point set yet.", "Точка дома ещё не установлена.");
                         _setHomeRadius.Invoke(companion, new object[] { (float)action.Value });
@@ -2320,6 +2423,8 @@ namespace OfflineCompanionsAI
                     case ActionKind.CancelOrders:
                         Invoke("CancelAll", companion, player);
                         return null;
+                    case ActionKind.BoardShip:
+                        return BoardShip(companion, group, player, look, action.Value != 0);
                     default:
                         return ModLang.Pick("Acción no disponible.", "Action not available.", "Действие недоступно.");
                 }
@@ -2392,6 +2497,150 @@ namespace OfflineCompanionsAI
         {
             ZDO zdo = companion.GetComponent<ZNetView>()?.GetZDO();
             return zdo == null ? 0 : zdo.GetInt(_combatStanceHash);
+        }
+
+        public static void SetCombatStance(Component companion, int stance)
+        {
+            if (companion == null || _setCombatStance == null) return;
+            _setCombatStance.Invoke(companion, new object[] { stance });
+        }
+
+        public static int CombatRole(Component companion)
+        {
+            Companions.CompanionSetup setup = companion as Companions.CompanionSetup ?? companion?.GetComponent<Companions.CompanionSetup>();
+            return setup != null ? setup.GetCombatRole() : 0;
+        }
+
+        public static void SetCombatRole(Component companion, int role)
+        {
+            Companions.CompanionSetup setup = companion as Companions.CompanionSetup ?? companion?.GetComponent<Companions.CompanionSetup>();
+            if (setup != null) setup.SetCombatRole(role);
+        }
+
+        public static string GetAppearance(Component companion)
+        {
+            ZDO zdo = companion?.GetComponent<ZNetView>()?.GetZDO();
+            return zdo != null ? zdo.GetString(Companions.CompanionSetup.AppearanceHash) : "";
+        }
+
+        public static bool ApplyAppearance(Component companion, string serialized)
+        {
+            if (companion == null || string.IsNullOrWhiteSpace(serialized)) return false;
+            Companions.CompanionSetup setup = companion as Companions.CompanionSetup ?? companion.GetComponent<Companions.CompanionSetup>();
+            ZNetView view = companion.GetComponent<ZNetView>();
+            ZDO zdo = view != null && view.IsValid() ? view.GetZDO() : null;
+            if (setup == null || zdo == null) return false;
+            try
+            {
+                Companions.CompanionAppearance parsed = Companions.CompanionAppearance.Deserialize(serialized);
+                if (!view.IsOwner()) view.ClaimOwnership();
+                zdo.Set(Companions.CompanionSetup.AppearanceHash, serialized);
+                setup.ApplyAppearance(parsed);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Plugin.Log.LogWarning("[Ficha] No se pudo aplicar la apariencia importada: " + ex.Message);
+                return false;
+            }
+        }
+
+        /// <summary>Cuántos platos de comida preparada lleva en la mochila.</summary>
+        public static int PreparedFoodCount(Component companion)
+        {
+            Inventory pack = companion?.GetComponent<Humanoid>()?.GetInventory();
+            if (pack == null) return 0;
+            int total = 0;
+            foreach (ItemDrop.ItemData item in pack.GetAllItems())
+            {
+                if (IsPreparedFood(item)) total += item.m_stack;
+            }
+            return total;
+        }
+
+        /// <summary>Cuántas ranuras de comida activas tiene ahora (y el máximo).</summary>
+        public static int ActiveFoodSlots(Component companion, out int maxSlots)
+        {
+            maxSlots = Companions.CompanionFood.MaxFoodSlots;
+            Companions.CompanionFood food = companion?.GetComponent<Companions.CompanionFood>();
+            if (food == null) return 0;
+            int active = 0;
+            for (int i = 0; i < maxSlots; i++)
+            {
+                if (food.GetFood(i).IsActive) active++;
+            }
+            return active;
+        }
+
+        /// <summary>Sube al barco (asignando un asiento libre distinto a cada compañero) o baja del barco.</summary>
+        public static string BoardShip(Component companion, IList<Component> group, Player player, LookTarget look, bool disembark)
+        {
+            Companions.CompanionAI ai = companion?.GetComponent<Companions.CompanionAI>();
+            Companions.CompanionSetup setup = companion as Companions.CompanionSetup ?? companion?.GetComponent<Companions.CompanionSetup>();
+            if (ai == null || setup == null) return ModLang.Pick("No puede usar barcos.", "Cannot use ships.", "Не может пользоваться кораблями.");
+
+            if (disembark)
+            {
+                ai.CancelPendingShipBoard();
+                if (ai.IsOnShip) ai.DetachFromShip();
+                ZDO zdo = companion.GetComponent<ZNetView>()?.GetZDO();
+                if (zdo != null) SetFollow(companion, zdo, true);
+                return null;
+            }
+
+            Ship ship = Companions.MHR_Board.ShipUnder(player);
+            if (ship == null && look?.Collider != null) ship = look.Collider.GetComponentInParent<Ship>();
+            if (ship == null) ship = Nearest<Ship>(player != null ? (Component)player : companion, 45f, null);
+            if (ship == null)
+            {
+                return ModLang.Pick(
+                    "No hay ningún barco cerca (a menos de 45 m).",
+                    "There is no ship nearby (within 45 m).",
+                    "Поблизости нет корабля (в пределах 45 м).");
+            }
+
+            if (ai.IsOnShip) return null;
+
+            // Cancelar trabajo/asiento previo antes de embarcar.
+            Invoke("CancelAll", companion, player);
+            Chair seat = PickFreeShipChair(ship, companion);
+            ai.SetPendingShipBoard(ship, seat);
+            return null;
+        }
+
+        private static readonly Dictionary<int, float> _claimedChairUntil = new Dictionary<int, float>();
+
+        private static Chair PickFreeShipChair(Ship ship, Component companion)
+        {
+            Chair best = null;
+            float bestDist = float.MaxValue;
+            float now = Time.time;
+            List<Character> chars = Character.GetAllCharacters();
+            foreach (Chair chair in ship.GetComponentsInChildren<Chair>())
+            {
+                if (chair == null || !chair.m_inShip || chair.m_attachPoint == null || Companions.MHR_Board.IsMast(chair)) continue;
+                int id = chair.GetInstanceID();
+                if (_claimedChairUntil.TryGetValue(id, out float until) && now < until) continue;
+                Vector3 pos = chair.m_attachPoint.position;
+                bool occupied = false;
+                for (int i = 0; i < chars.Count; i++)
+                {
+                    if (chars[i] != null && Vector3.Distance(chars[i].transform.position, pos) < 0.6f)
+                    {
+                        occupied = true;
+                        break;
+                    }
+                }
+                if (occupied || !Companions.MHR_Board.Free(chair)) continue;
+                float dist = Vector3.Distance(companion.transform.position, pos);
+                if (dist < bestDist)
+                {
+                    bestDist = dist;
+                    best = chair;
+                }
+            }
+            if (best != null) _claimedChairUntil[best.GetInstanceID()] = now + 20f;
+            return best;
         }
 
         public static bool HomePosition(Component companion, out Vector3 home)
@@ -3014,7 +3263,13 @@ namespace OfflineCompanionsAI
             foreach (ItemDrop.ItemData item in inventory.GetAllItems())
             {
                 if (item.m_dropPrefab == null || (bool)_shouldKeep.Invoke(null, new object[] { item, humanoid })) continue;
-                stacks.Add(new CarriedStack { Item = item.m_dropPrefab.name, Count = item.m_stack, MaxStack = item.m_shared.m_maxStackSize });
+                stacks.Add(new CarriedStack
+                {
+                    Item = item.m_dropPrefab.name,
+                    Count = item.m_stack,
+                    MaxStack = item.m_shared.m_maxStackSize,
+                    Category = StorageSort.Category(item)
+                });
             }
             return stacks;
         }
@@ -3046,7 +3301,7 @@ namespace OfflineCompanionsAI
                 && c.GetComponentInParent<Ship>() == null
                 && piece != null
                 && piece.IsPlacedByPlayer()
-                && !c.IsInUse()
+                && !Companions.MHR_Chests.Busy(c)
                 && c.GetInventory() != null
                 && PrivateArea.CheckAccess(c.transform.position, 0f, false)
                 && (c.m_privacy != Container.PrivacySetting.Private || piece.GetCreator() == playerId);
@@ -3061,6 +3316,10 @@ namespace OfflineCompanionsAI
                 if (item.m_dropPrefab == null) continue;
                 string name = item.m_dropPrefab.name;
                 space.Holds.Add(name);
+                space.TotalStacks++;
+                string cat = StorageSort.Category(item);
+                space.CategoryStacks.TryGetValue(cat, out int catCount);
+                space.CategoryStacks[cat] = catCount + 1;
                 int room = item.m_shared.m_maxStackSize - item.m_stack;
                 if (room <= 0) continue;
                 space.RoomInStacks.TryGetValue(name, out int known);
@@ -3404,7 +3663,7 @@ namespace OfflineCompanionsAI
             return setup != null ? _permanentId.Invoke(setup, null) as string : null;
         }
 
-        private static bool IsMine(Component c)
+        public static bool IsMine(Component c)
         {
             return (bool)_isMine.Invoke(null, new object[] { c });
         }

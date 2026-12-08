@@ -163,6 +163,31 @@ public static class MHR_FishingFloat
 		return null;
 	}
 
+	public static void DestroyOf(Character c)
+	{
+		FishingFloat fishingFloat = Of(c);
+		if (fishingFloat == null)
+		{
+			return;
+		}
+		try
+		{
+			if (ZNetScene.instance != null)
+			{
+				ZNetScene.instance.Destroy(fishingFloat.gameObject);
+				return;
+			}
+			ZNetView zNetView = NView(fishingFloat);
+			if (zNetView != null && zNetView.IsValid())
+			{
+				zNetView.Destroy();
+			}
+		}
+		catch
+		{
+		}
+	}
+
 	internal static Character CompanionOwner(FishingFloat f)
 	{
 		ZNetView zNetView = NView(f);

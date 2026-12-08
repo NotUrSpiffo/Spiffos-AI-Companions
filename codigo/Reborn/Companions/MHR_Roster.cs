@@ -487,7 +487,7 @@ internal static class MHR_Roster
 		entry.Follow = zdo.GetBool(CompanionSetup.FollowHash, defaultValue: true);
 		entry.FollowPaused = zdo.GetBool(CompanionTombstoneResurrect.FollowPausedByJobHash);
 		entry.StayHome = zdo.GetBool(CompanionSetup.StayHomeHash);
-		entry.AutoPickup = zdo.GetBool(CompanionSetup.AutoPickupHash, defaultValue: true);
+		entry.AutoPickup = MHR_Recover.EffectiveAutoPickup(zdo);
 		entry.Wander = zdo.GetBool(CompanionSetup.WanderHash);
 		entry.Commandable = zdo.GetInt(CompanionSetup.IsCommandableHash, 1);
 		entry.Formation = zdo.GetInt(CompanionSetup.FormationSlotHash, -1);
@@ -495,7 +495,7 @@ internal static class MHR_Roster
 		entry.Skills = ((component != null) ? component.SerializeSkills() : zdo.GetString(CompanionSkills.SkillsHash));
 		entry.HasHome = c.HasHomePosition();
 		entry.HomePos = (entry.HasHome ? c.GetHomePosition() : Vector3.zero);
-		entry.CombatStance = zdo.GetInt(CompanionSetup.CombatStanceHash);
+		entry.CombatStance = MHR_Recover.EffectiveCombatStance(zdo);
 		entry.HasBed = zdo.GetBool(CompanionSetup.HasHomeBedHash);
 		entry.BedPos = zdo.GetVec3(CompanionSetup.HomeBedPosHash, Vector3.zero);
 		entry.FarmZones = zdo.GetString(FarmZoneSerializer.FarmZonesHash);

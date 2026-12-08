@@ -60,32 +60,30 @@ internal static class CookCatalog
 			Fermenter[] array = Resources.FindObjectsOfTypeAll<Fermenter>();
 			foreach (Fermenter fermenter in array)
 			{
-				if (fermenter?.m_conversion == null)
-				{
-					continue;
-				}
-				foreach (Fermenter.ItemConversion item in fermenter.m_conversion)
-				{
-					if (item?.m_from != null && item.m_to != null)
-					{
-						s_meadOf[item.m_from.gameObject.name] = item.m_to.gameObject.name;
-						s_meads.Add(item.m_to.gameObject.name);
-					}
-				}
+				AddFermenterConversions(fermenter);
 			}
 			CookingStation[] array2 = Resources.FindObjectsOfTypeAll<CookingStation>();
 			foreach (CookingStation cookingStation in array2)
 			{
-				if (cookingStation?.m_conversion == null)
+				AddCookingConversions(cookingStation);
+			}
+			if (ZNetScene.instance != null && ZNetScene.instance.m_prefabs != null)
+			{
+				foreach (GameObject prefab in ZNetScene.instance.m_prefabs)
 				{
-					continue;
-				}
-				foreach (CookingStation.ItemConversion item2 in cookingStation.m_conversion)
-				{
-					if (item2?.m_from != null && item2.m_to != null)
+					if (prefab == null)
 					{
-						s_convTo[item2.m_from.gameObject.name] = item2.m_to.gameObject.name;
-						s_made.Add(item2.m_to.gameObject.name);
+						continue;
+					}
+					Fermenter f = prefab.GetComponent<Fermenter>();
+					if (f != null)
+					{
+						AddFermenterConversions(f);
+					}
+					CookingStation cs = prefab.GetComponent<CookingStation>();
+					if (cs != null)
+					{
+						AddCookingConversions(cs);
 					}
 				}
 			}
@@ -120,14 +118,69 @@ internal static class CookCatalog
 		}
 	}
 
+	private static void AddFermenterConversions(Fermenter fermenter)
+	{
+		if (fermenter?.m_conversion == null)
+		{
+			return;
+		}
+		foreach (Fermenter.ItemConversion item in fermenter.m_conversion)
+		{
+			if (item?.m_from != null && item.m_to != null)
+			{
+				s_meadOf[item.m_from.gameObject.name] = item.m_to.gameObject.name;
+				s_meads.Add(item.m_to.gameObject.name);
+			}
+		}
+	}
+
+	private static void AddCookingConversions(CookingStation cookingStation)
+	{
+		if (cookingStation?.m_conversion == null)
+		{
+			return;
+		}
+		foreach (CookingStation.ItemConversion item in cookingStation.m_conversion)
+		{
+			if (item?.m_from != null && item.m_to != null)
+			{
+				s_convTo[item.m_from.gameObject.name] = item.m_to.gameObject.name;
+				s_made.Add(item.m_to.gameObject.name);
+			}
+		}
+	}
+
 	internal static bool IsCookingStation(string stationName)
 	{
+		Ensure();
 		return s_stationNames.Contains(stationName);
 	}
 
 	internal static bool IsMade(string item)
 	{
+		Ensure();
 		return s_made.Contains(item);
+	}
+
+	/// <summary>True only for cooked/crafted prepared foods (cauldron, prep table, cooking station, oven), excluding raw crops, berries, honey, mushrooms, and meads.</summary>
+	internal static bool IsPreparedFood(ItemDrop.ItemData item)
+	{
+		if (item == null || item.m_shared == null || item.m_dropPrefab == null)
+		{
+			return false;
+		}
+		ItemDrop.ItemData.SharedData shared = item.m_shared;
+		if (shared.m_itemType != ItemDrop.ItemData.ItemType.Consumable)
+		{
+			return false;
+		}
+		if (shared.m_food <= 0f && shared.m_foodStamina <= 0f && shared.m_foodEitr <= 0f)
+		{
+			return false;
+		}
+		Ensure();
+		string prefab = item.m_dropPrefab.name;
+		return !string.IsNullOrEmpty(prefab) && s_made.Contains(prefab) && !s_meadOf.ContainsKey(prefab) && !s_meads.Contains(prefab);
 	}
 
 	internal static bool IsGrillInput(string item)

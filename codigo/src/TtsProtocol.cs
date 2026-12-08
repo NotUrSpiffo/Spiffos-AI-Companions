@@ -113,7 +113,8 @@ namespace OfflineCompanionsAI
         public static string SanitizeForSpeech(string text)
         {
             if (string.IsNullOrWhiteSpace(text)) return null;
-            string cleaned = EmoteTagRegex.Replace(text, " ");
+            string cleaned = EmoteCatalog.StripTags(text);
+            cleaned = EmoteTagRegex.Replace(cleaned, " ");
             cleaned = AsteriskActionRegex.Replace(cleaned, " ");
             cleaned = WhitespaceRegex.Replace(cleaned, " ").Trim();
             if (cleaned.Length == 0 || !ContainsLetterOrDigit(cleaned)) return null;

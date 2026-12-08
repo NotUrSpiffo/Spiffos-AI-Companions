@@ -79,6 +79,8 @@ public static class MHR_ToolKeeper
 
 		public float NextUnloadSpeak;
 
+		public float NextNoRoomLog;
+
 		public bool WasAtHome;
 
 		public Dictionary<int, float> KindCooldown = new Dictionary<int, float>();
@@ -746,7 +748,7 @@ public static class MHR_ToolKeeper
 		st.NeedMove = false;
 		ai.StopMoving();
 		ai.LookAtPoint(position);
-		if (MHR_Chests.InUse(st.Chest))
+		if (MHR_Chests.Busy(st.Chest))
 		{
 			st.KindCooldown[(st.Phase == 1) ? st.Kind : (-st.Kind)] = now + 30f;
 			if (CompanionsPlugin.LogNormal)
@@ -783,7 +785,7 @@ public static class MHR_ToolKeeper
 			{
 				launcher = ((st.Kind == 7) ? BestInInventory(inv, 6, null) : null);
 			}
-			ItemDrop.ItemData itemData = BestIn(inventory, st.Kind, launcher);
+			ItemDrop.ItemData itemData = BestIn(inventory, st.Kind, launcher, preparedFoodOnly: true);
 			if (itemData != null && RoomFor(inv, itemData, st.Kind))
 			{
 				string text2 = ((itemData.m_dropPrefab != null) ? itemData.m_dropPrefab.name : st.Prefab);
@@ -1235,31 +1237,48 @@ public static class MHR_ToolKeeper
 			return true;
 		}
 		bool flag2 = AnyRoom(vector, position, list);
-		if (CompanionsPlugin.LogNormal)
+		if (now >= st.NextNoRoomLog)
 		{
-			Log((flag2 ? "No chest near home suits what I'm carrying (the ones with room hold other things)" : "No chest near home has room for what I'm carrying") + " - keeping " + list.Count + " stack(s)");
+			st.NextNoRoomLog = now + 120f;
+			if (CompanionsPlugin.LogNormal)
+			{
+				Log((flag2 ? "No chest near home suits what I'm carrying (the ones with room hold other things)" : "No chest near home has room for what I'm carrying") + " - keeping " + list.Count + " stack(s)");
+			}
+			CompanionStatus.Why(cs, flag2 ? "hc_why_no_fitting_chest" : "hc_why_chests_full", true);
 		}
-		CompanionStatus.Why(cs, flag2 ? "hc_why_no_fitting_chest" : "hc_why_chests_full", true);
 		st.UnloadPending = false;
 		st.UnloadActive = false;
 		return false;
 	}
 
-	// Primero un cofre con lo mismo o del mismo tipo, luego uno vacío o mixto. Nunca uno dedicado a otra cosa.
+	// Primero un cofre con lo mismo o del mismo tipo (incluso lleno de huecos si cabe apilar), luego uno vacío o mixto.
+	// Si no hay sitio en 30 m, amplía la búsqueda al radio de casa (hasta 50 m). Nunca usa uno dedicado a otra cosa.
 	private static Container ChestFor(Vector3 home, Vector3 me, ItemDrop.ItemData it)
 	{
-		List<Container> list = MHR_Chests.Near(home, 30f);
-		return OfflineCompanionsAI.StorageSort.Choose(list, new ItemDrop.ItemData[1] { it }, me, (Container c) => UsableChest(c) && c.GetInventory().CanAddItem(it, it.m_stack) && MHR_Chests.CanReach(me, c));
+		float nearRadius = 30f;
+		List<Container> list = MHR_Chests.Near(home, nearRadius);
+		Container pick = OfflineCompanionsAI.StorageSort.Choose(list, new ItemDrop.ItemData[1] { it }, me, (Container c) => UsableChest(c) && c.GetInventory().CanAddItem(it, 1) && MHR_Chests.CanReach(me, c));
+		if (pick != null)
+		{
+			return pick;
+		}
+		float wideRadius = Mathf.Max(50f, HomeRange());
+		if (wideRadius > nearRadius)
+		{
+			List<Container> wide = MHR_Chests.Near(home, wideRadius);
+			pick = OfflineCompanionsAI.StorageSort.Choose(wide, new ItemDrop.ItemData[1] { it }, me, (Container c) => UsableChest(c) && c.GetInventory().CanAddItem(it, 1) && MHR_Chests.CanReach(me, c));
+		}
+		return pick;
 	}
 
 	private static bool AnyRoom(Vector3 home, Vector3 me, List<ItemDrop.ItemData> items)
 	{
-		List<Container> list = MHR_Chests.Near(home, 30f);
+		List<Container> list = MHR_Chests.Near(home, Mathf.Max(50f, HomeRange()));
 		for (int i = 0; i < list.Count; i++)
 		{
 			for (int j = 0; j < items.Count; j++)
 			{
-				if (UsableChest(list[i]) && list[i].GetInventory().CanAddItem(items[j], items[j].m_stack) && MHR_Chests.CanReach(me, list[i]))
+				if (UsableChest(list[i]) && list[i].GetInventory().CanAddItem(items[j], 1) && MHR_Chests.CanReach(me, list[i]))
 				{
 					return true;
 				}
@@ -1277,17 +1296,19 @@ public static class MHR_ToolKeeper
 		{
 			ItemDrop.ItemData itemData = list[i];
 			string name = itemData.m_dropPrefab.name;
-			if ((name != st.Prefab && FindByPrefab(cinv, name) == null) || !cinv.CanAddItem(itemData, itemData.m_stack))
+			bool fitsOrder = name == st.Prefab || FindByPrefab(cinv, name) != null || OfflineCompanionsAI.StorageSort.Accepts(cinv, itemData);
+			if (!fitsOrder || !cinv.CanAddItem(itemData, 1))
 			{
 				continue;
 			}
+			int before = itemData.m_stack;
 			cinv.MoveItemToThis(inv, itemData);
-			if (!FindSame(inv, itemData))
+			if (!FindSame(inv, itemData) || itemData.m_stack < before)
 			{
 				num++;
 				if (CompanionsPlugin.LogDetailed)
 				{
-					LogDebug("  Put away \"" + name + "\" x" + itemData.m_stack);
+					LogDebug("  Put away \"" + name + "\" x" + before);
 				}
 			}
 		}
@@ -1397,7 +1418,7 @@ public static class MHR_ToolKeeper
 		}
 	}
 
-	private static bool IsKind(ItemDrop.ItemData it, int kind, ItemDrop.ItemData launcher)
+	private static bool IsKind(ItemDrop.ItemData it, int kind, ItemDrop.ItemData launcher, bool preparedFoodOnly = false)
 	{
 		if (it == null || it.m_shared == null)
 		{
@@ -1442,6 +1463,10 @@ public static class MHR_ToolKeeper
 			}
 			return false;
 		case 9:
+			if (preparedFoodOnly && !CookCatalog.IsPreparedFood(it))
+			{
+				return false;
+			}
 			if (shared.m_itemType == ItemDrop.ItemData.ItemType.Consumable && shared.m_foodStamina > 0f)
 			{
 				return shared.m_foodStamina >= shared.m_food;
@@ -1500,7 +1525,7 @@ public static class MHR_ToolKeeper
 		}
 	}
 
-	private static ItemDrop.ItemData BestIn(Inventory inv, int kind, ItemDrop.ItemData launcher)
+	private static ItemDrop.ItemData BestIn(Inventory inv, int kind, ItemDrop.ItemData launcher, bool preparedFoodOnly = false)
 	{
 		ItemDrop.ItemData result = null;
 		float num = float.MinValue;
@@ -1508,7 +1533,7 @@ public static class MHR_ToolKeeper
 		for (int i = 0; i < allItems.Count; i++)
 		{
 			ItemDrop.ItemData itemData = allItems[i];
-			if (IsKind(itemData, kind, launcher) && (!itemData.m_shared.m_useDurability || !(itemData.m_durability <= 0f)))
+			if (IsKind(itemData, kind, launcher, preparedFoodOnly) && (!itemData.m_shared.m_useDurability || !(itemData.m_durability <= 0f)))
 			{
 				float num2 = Score(itemData, kind);
 				if (num2 > num)
@@ -1618,7 +1643,7 @@ public static class MHR_ToolKeeper
 			Container container = list2[i];
 			if (UsableChest(container))
 			{
-				ItemDrop.ItemData itemData = BestIn(container.GetInventory(), kind, launcher);
+				ItemDrop.ItemData itemData = BestIn(container.GetInventory(), kind, launcher, preparedFoodOnly: true);
 				if (itemData != null)
 				{
 					list.Add(new KeyValuePair<float, Container>(Score(itemData, kind) - Vector3.Distance(center, container.transform.position) * 0.01f, container));
@@ -1635,7 +1660,7 @@ public static class MHR_ToolKeeper
 			Container value = list[num].Value;
 			if (MHR_Chests.CanReach(me, value))
 			{
-				found = BestIn(value.GetInventory(), kind, launcher);
+				found = BestIn(value.GetInventory(), kind, launcher, preparedFoodOnly: true);
 				return value;
 			}
 			if (CompanionsPlugin.LogNormal)
@@ -1644,7 +1669,7 @@ public static class MHR_ToolKeeper
 			}
 		}
 		Container value2 = list[0].Value;
-		found = BestIn(value2.GetInventory(), kind, launcher);
+		found = BestIn(value2.GetInventory(), kind, launcher, preparedFoodOnly: true);
 		if (CompanionsPlugin.LogNormal)
 		{
 			Log("No chest with " + KindName(kind) + " looks reachable - trying the best one anyway");

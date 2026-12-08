@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Reflection;
 using BepInEx;
 using BepInEx.Bootstrap;
@@ -22,7 +23,7 @@ namespace OfflineCompanionsAI
         public const string PluginGuid = "OfflineCompanionsAI";
 #endif
         public const string PluginName = "Spiffo's Valheim AI Companions";
-        public const string PluginVersion = "0.28.0";
+        public const string PluginVersion = "0.29.0";
 
         private const float EmoteCooldown = 10f;
 
@@ -125,6 +126,12 @@ namespace OfflineCompanionsAI
         private const string TtsCommand = "/tts";
         private const string TtsCommandEs = "/voz";
         private const string TtsCommandRu = "/озвучка";
+        private const string PartyCommand = "/equipo";
+        private const string PartyCommandEn = "/party";
+        private const string PartyCommandRu = "/отряд";
+        private const string RoleCommand = "/rol";
+        private const string RoleCommandEn = "/role";
+        private const string RoleCommandRu = "/роль";
         // Hasta dónde se oyen dos compañeros para charlar entre ellos.
         private const float FreeTalkRange = 20f;
         private const float SideReplyMinDelay = 2f;
@@ -157,6 +164,8 @@ namespace OfflineCompanionsAI
             AutonomyCommand, AutonomyCommandAccented, AutonomyCommandEn, AutonomyCommandRu,
             FreeTalkCommand, FreeTalkCommandEs, FreeTalkCommandRu,
             TtsCommand, TtsCommandEs, TtsCommandRu,
+            PartyCommand, PartyCommandEn, PartyCommandRu,
+            RoleCommand, RoleCommandEn, RoleCommandRu,
             PlacesCommand, PlacesCommandEn, PlacesCommandRu,
             MarkCommand, MarkCommandEn, MarkCommandRu,
             ForgetCommand, ForgetCommandEn, ForgetCommandRu,
@@ -242,7 +251,10 @@ namespace OfflineCompanionsAI
         private TtsClient _tts;
         private CharacterStore _characters;
         private JsonFileStore<CompanionMemory> _memoryFiles;
+        private string _exportsFolder;
         private CharacterEditor _editor;
+        private PartyOverviewPanel _partyPanel;
+        private readonly HashSet<int> _syncedRoles = new HashSet<int>();
         private ReactionPolicy _reactions;
         private WorldEvents _events;
         private float _nextEventCheckAt;
@@ -303,7 +315,17 @@ namespace OfflineCompanionsAI
             _characters = new CharacterStore(Path.Combine(folder, "personajes"));
             _memoryFiles = new JsonFileStore<CompanionMemory>(Path.Combine(folder, "memoria"));
             _placeFiles = new JsonFileStore<PlaceBook>(Path.Combine(folder, "lugares"));
+            _exportsFolder = Path.Combine(folder, "exportados");
+            CharacterEditor.OnExportCharacter = ExportCharacterCard;
+            CharacterEditor.ListExportedCharacters = ListExportedCharacterCards;
+            CharacterEditor.OnLoadExportedCharacter = LoadExportedCharacterCard;
+            CharacterEditor.OnApplyAppearance = (comp, app) => CompanionBridge.ApplyAppearance(comp, app);
             _editor = gameObject.AddComponent<CharacterEditor>();
+            _partyPanel = gameObject.AddComponent<PartyOverviewPanel>();
+            PartyOverviewPanel.GetMembers = () => CompanionBridge.PartyOverview(Player.m_localPlayer, StayOf, SavedRoleOf);
+            PartyOverviewPanel.OnEditCompanion = OpenEditorFor;
+            PartyOverviewPanel.OnChangeStance = (comp, stance) => CompanionBridge.SetCombatStance(comp, stance);
+            PartyOverviewPanel.OnChangeRole = SetAndSaveCombatRole;
             _reactions = new ReactionPolicy();
             _events = new WorldEvents(_settings, reaction => _reactions.Add(reaction, Time.time), RememberEvent, ExpeditionPlaceAt);
             _harmony = new Harmony(PluginGuid);
@@ -411,11 +433,19 @@ namespace OfflineCompanionsAI
                 }
             }
 
+            if (Input.GetKeyDown(_settings.PartyPanelKey.Value))
+            {
+                if (PartyOverviewPanel.IsOpen) _partyPanel.Close();
+                else if (CanOpenInput()) _partyPanel.Open();
+            }
+
             if (Input.GetKeyDown(_settings.TalkKey.Value) && CanOpenInput())
             {
                 if (Input.GetKey(_settings.EditModifier.Value)) OpenEditor(Player.m_localPlayer);
                 else OpenInput(Player.m_localPlayer);
             }
+
+            SyncCombatRoles(Player.m_localPlayer);
 
             UpdateGameChat(Player.m_localPlayer);
             UpdateVoice(Player.m_localPlayer);
@@ -985,11 +1015,13 @@ namespace OfflineCompanionsAI
         /// </summary>
         private void UpdateGearChecks(Player player)
         {
-            if (!IsAutonomous || Time.time < _nextGearCheckAt) return;
+            if (Time.time < _nextGearCheckAt) return;
             _nextGearCheckAt = Time.time + GearCheckInterval;
 
             foreach (Component companion in CompanionBridge.Nearby(player, null, _settings.TalkRange.Value))
             {
+                bool rangedPriority = CompanionBridge.CombatStance(companion) == 2 || CompanionBridge.CombatRole(companion) == 2;
+                if (!IsAutonomous && !rangedPriority) continue;
                 if (_nextGearTripAt.TryGetValue(companion, out float next) && Time.time < next) continue;
                 if (!CanActOnOwn(companion) || CompanionBridge.InCombat(companion) || CompanionBridge.DangerFacts(companion, player).MustStayClose) continue;
 
@@ -1007,7 +1039,7 @@ namespace OfflineCompanionsAI
                         "On their own initiative, " + CompanionBridge.Name(companion) + " goes to take from a chest: " + text,
                         "По собственной инициативе " + CompanionBridge.Name(companion) + " идёт взять из сундука: " + text));
                 }
-                else if (CompanionBridge.HungryWithoutFood(companion) && StartTakingFood(companion, 0) == null)
+                else if (IsAutonomous && CompanionBridge.HungryWithoutFood(companion) && StartTakingFood(companion, 0) == null)
                 {
                     _nextGearTripAt[companion] = Time.time + GearTripCooldown;
                     Log.LogInfo("[Equipo] " + CompanionBridge.Name(companion) + ": tiene hambre y no lleva comida, va a por ella");
@@ -1087,6 +1119,7 @@ namespace OfflineCompanionsAI
         private static bool CanOpenInput()
         {
             return !CharacterEditor.IsOpen
+                && !PartyOverviewPanel.IsOpen
                 && !TextInput.IsVisible()
                 && !InventoryGui.IsVisible()
                 && !Menu.IsVisible()
@@ -1139,6 +1172,7 @@ namespace OfflineCompanionsAI
                 try
                 {
                     if (profileChanged) _characters.Save(id, edited);
+                    CompanionBridge.SetCombatRole(target, CombatRoles.ToCode(edited.CombatRole));
                     if (forgetAll)
                     {
                         memory.Forget();
@@ -1172,6 +1206,156 @@ namespace OfflineCompanionsAI
         private Inclination InclinationOf(string id)
         {
             return string.IsNullOrEmpty(id) ? Inclination.Ninguna : Inclinations.Of(LoadProfile(id), _settings.Personality.Value, id);
+        }
+
+        private int SavedRoleOf(string id)
+        {
+            return string.IsNullOrEmpty(id) ? 0 : CombatRoles.ToCode(LoadProfile(id).CombatRole);
+        }
+
+        private void SyncCombatRoles(Player player)
+        {
+            if (player == null) return;
+            foreach (Component comp in CompanionBridge.AllCompanions())
+            {
+                if (comp == null || !CompanionBridge.IsMine(comp)) continue;
+                int instanceId = comp.GetInstanceID();
+                if (!_syncedRoles.Add(instanceId)) continue;
+                string id = CompanionBridge.PermanentId(comp);
+                if (string.IsNullOrEmpty(id)) continue;
+                int role = SavedRoleOf(id);
+                if (role != 0 && CompanionBridge.CombatRole(comp) != role)
+                {
+                    CompanionBridge.SetCombatRole(comp, role);
+                }
+            }
+            if (_syncedRoles.Count > 256) _syncedRoles.Clear();
+        }
+
+        private void SetAndSaveCombatRole(Component companion, int role)
+        {
+            if (companion == null) return;
+            CompanionBridge.SetCombatRole(companion, role);
+            PersistCombatRole(companion, role);
+            if (role == 2)
+            {
+                _nextGearTripAt.Remove(companion);
+                _nextGearCheckAt = 0f;
+            }
+        }
+
+        private void PersistCombatRole(Component companion, int role)
+        {
+            if (companion == null) return;
+            string id = CompanionBridge.PermanentId(companion);
+            if (string.IsNullOrEmpty(id)) return;
+            try
+            {
+                CharacterProfile profile = LoadProfile(id);
+                profile.Name = CompanionBridge.Name(companion);
+                profile.CombatRole = CombatRoles.FromCode(role);
+                _characters.Save(id, profile);
+            }
+            catch (System.Exception ex) when (ex is IOException || ex is System.UnauthorizedAccessException)
+            {
+                Log.LogWarning("[Rol] No se pudo guardar el rol en la ficha: " + ex.Message);
+            }
+        }
+
+        private void HandleRoleCommand(string arg, Component target)
+        {
+            Component comp = target ?? (Player.m_localPlayer != null ? CompanionBridge.FindTarget(Player.m_localPlayer, _settings.TalkRange.Value) : null);
+            if (comp == null)
+            {
+                Notify(ModLang.Pick("No hay ningún compañero tuyo cerca.", "None of your companions are nearby.", "Рядом нет ни одного твоего спутника."));
+                return;
+            }
+            string name = CompanionBridge.Name(comp);
+            string trimmed = (arg ?? "").Trim();
+            if (trimmed.Length == 0)
+            {
+                string current = CombatRoles.Label(CombatRoles.FromCode(CompanionBridge.CombatRole(comp)));
+                AddLine(ModLang.Pick(
+                    "Rol de " + name + ": " + current + ". Usa /rol [auto|tanque|distancia|magia].",
+                    name + "'s combat role: " + current + ". Use /role [auto|tank|ranged|magic].",
+                    "Боевая роль " + name + ": " + current + ". Используй /роль [auto|танк|стрелок|маг]."));
+                return;
+            }
+            string normalized = CombatRoles.Normalize(trimmed);
+            int code = CombatRoles.ToCode(normalized);
+            SetAndSaveCombatRole(comp, code);
+            AddLine(ModLang.Pick(
+                "Rol de combate de " + name + " cambiado a: " + CombatRoles.Label(normalized) + ".",
+                name + "'s combat role set to: " + CombatRoles.Label(normalized) + ".",
+                "Боевая роль " + name + " изменена на: " + CombatRoles.Label(normalized) + "."));
+        }
+
+        private string ExportCharacterCard(Component companion, string name, CharacterProfile profile)
+        {
+            try
+            {
+                Directory.CreateDirectory(_exportsFolder);
+                string appearance = CompanionBridge.GetAppearance(companion);
+                CharacterExport card = CharacterExport.From(name, profile, appearance);
+                string safe = SafeFileName(card.Name);
+                string path = Path.Combine(_exportsFolder, safe + ".json");
+                File.WriteAllText(path, card.Serialize(), new UTF8Encoding(false));
+                Log.LogInfo("[Ficha] Exportada en " + path);
+                return ModLang.Pick(
+                    "Exportado en exportados/" + safe + ".json",
+                    "Exported to exportados/" + safe + ".json",
+                    "Экспортировано в exportados/" + safe + ".json");
+            }
+            catch (System.Exception ex)
+            {
+                Log.LogWarning("[Ficha] Error al exportar: " + ex.Message);
+                return ModLang.Pick("No se pudo exportar: " + ex.Message, "Export failed: " + ex.Message, "Ошибка экспорта: " + ex.Message);
+            }
+        }
+
+        private List<KeyValuePair<string, string>> ListExportedCharacterCards()
+        {
+            var list = new List<KeyValuePair<string, string>>();
+            if (string.IsNullOrEmpty(_exportsFolder) || !Directory.Exists(_exportsFolder)) return list;
+            try
+            {
+                string[] files = Directory.GetFiles(_exportsFolder, "*.json");
+                System.Array.Sort(files, System.StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < files.Length; i++)
+                {
+                    list.Add(new KeyValuePair<string, string>(Path.GetFileName(files[i]), files[i]));
+                }
+            }
+            catch (System.Exception ex)
+            {
+                Log.LogWarning("[Ficha] No se pudo listar exportados: " + ex.Message);
+            }
+            return list;
+        }
+
+        private CharacterExport LoadExportedCharacterCard(string path)
+        {
+            if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+            try
+            {
+                return CharacterExport.Parse(File.ReadAllText(path, Encoding.UTF8));
+            }
+            catch (System.Exception ex)
+            {
+                Log.LogWarning("[Ficha] Error al importar " + path + ": " + ex.Message);
+                return null;
+            }
+        }
+
+        private static string SafeFileName(string name)
+        {
+            var sb = new StringBuilder();
+            foreach (char c in (name ?? "").Trim())
+            {
+                if (char.IsLetterOrDigit(c) || c == '-' || c == '_') sb.Append(c);
+                else if (c == ' ') sb.Append('_');
+            }
+            return sb.Length > 0 ? sb.ToString() : "companion";
         }
 
         private CharacterProfile LoadProfile(string id)
@@ -1307,7 +1491,8 @@ namespace OfflineCompanionsAI
                 || HasArgument(text, MarkCommand) || HasArgument(text, MarkCommandEn) || HasArgument(text, MarkCommandRu)
                 || HasArgument(text, ForgetCommand) || HasArgument(text, ForgetCommandEn) || HasArgument(text, ForgetCommandRu)
                 || HasArgument(text, LanguageCommand) || HasArgument(text, LanguageCommandEn) || HasArgument(text, LangCommandEn) || HasArgument(text, LanguageCommandRu)
-                || HasArgument(text, TtsCommand) || HasArgument(text, TtsCommandEs) || HasArgument(text, TtsCommandRu);
+                || HasArgument(text, TtsCommand) || HasArgument(text, TtsCommandEs) || HasArgument(text, TtsCommandRu)
+                || HasArgument(text, RoleCommand) || HasArgument(text, RoleCommandEn) || HasArgument(text, RoleCommandRu);
         }
 
         private static bool HasArgument(string text, string command)
@@ -1369,6 +1554,11 @@ namespace OfflineCompanionsAI
             else if (command.StartsWith(TtsCommand + " ")) HandleTtsCommand(text.Substring(TtsCommand.Length).Trim(), target);
             else if (command.StartsWith(TtsCommandEs + " ")) HandleTtsCommand(text.Substring(TtsCommandEs.Length).Trim(), target);
             else if (command.StartsWith(TtsCommandRu + " ")) HandleTtsCommand(text.Substring(TtsCommandRu.Length).Trim(), target);
+            else if (command == PartyCommand || command == PartyCommandEn || command == PartyCommandRu) _partyPanel?.Toggle();
+            else if (command == RoleCommand || command == RoleCommandEn || command == RoleCommandRu) HandleRoleCommand("", target);
+            else if (command.StartsWith(RoleCommand + " ")) HandleRoleCommand(text.Substring(RoleCommand.Length).Trim(), target);
+            else if (command.StartsWith(RoleCommandEn + " ")) HandleRoleCommand(text.Substring(RoleCommandEn.Length).Trim(), target);
+            else if (command.StartsWith(RoleCommandRu + " ")) HandleRoleCommand(text.Substring(RoleCommandRu.Length).Trim(), target);
             else if (target == null) Notify(ModLang.Pick("No hay ningún compañero tuyo cerca.", "None of your companions are nearby.", "Рядом нет ни одного твоего спутника."));
             else OpenEditorFor(target);
             return true;
@@ -1851,7 +2041,16 @@ namespace OfflineCompanionsAI
                 else
                 {
                     failure = CompanionBridge.Execute(companion, group, Player.m_localPlayer, look, action, out note);
-                    if (failure == null) BeginHuntSweep(companion, action);
+                    if (failure == null)
+                    {
+                        if (action.Kind == ActionKind.SetRole) PersistCombatRole(companion, action.Value);
+                        if ((action.Kind == ActionKind.SetStance || action.Kind == ActionKind.SetRole) && action.Value == 2)
+                        {
+                            _nextGearTripAt.Remove(companion);
+                            _nextGearCheckAt = 0f;
+                        }
+                        BeginHuntSweep(companion, action);
+                    }
                 }
             }
             else if (state.OpenEndedJob.Contains(companion) && !CompanionActions.ClearsQueue(action.Kind))
@@ -1872,7 +2071,7 @@ namespace OfflineCompanionsAI
                 bool leavesJob = (HoldsJob(companion) || _tends.ContainsKey(companion)) && !CompanionActions.ClearsQueue(action.Kind);
                 ClearGoals(companion);
                 if (leavesJob) CompanionBridge.StopGathering(companion);
-                failure = StartTask(companion, group, look, action, out note);
+                failure = StartTask(companion, group, look, action, out note, state.Initiative);
                 if (failure == null) ChainOf(companion).StepStarted(Time.time);
             }
             else
@@ -1903,7 +2102,7 @@ namespace OfflineCompanionsAI
             return ModLang.Pick("Orden aceptada: ", "Order accepted: ", "Приказ принят: ") + action.Description + "." + (note == null || !forReply ? "" : " " + note);
         }
 
-        private string StartTask(Component companion, IList<Component> group, LookTarget look, ActionRequest action, out string note)
+        private string StartTask(Component companion, IList<Component> group, LookTarget look, ActionRequest action, out string note, bool autonomous = false)
         {
             foreach (Component worker in group ?? new[] { companion }) RememberWorker(worker);
 
@@ -1919,7 +2118,7 @@ namespace OfflineCompanionsAI
             if (action.Kind == ActionKind.TakeFromChest)
             {
                 note = null;
-                return StartTaking(companion, action);
+                return StartTaking(companion, action, autonomous);
             }
             if (action.Kind == ActionKind.GoToPlace) return StartTravel(companion, action, out note);
             if (action.Kind == ActionKind.Explore) return StartExploring(companion, out note);
@@ -3012,7 +3211,7 @@ namespace OfflineCompanionsAI
             public readonly Dictionary<string, int> Taken = new Dictionary<string, int>();
         }
 
-        private string StartTaking(Component companion, ActionRequest action)
+        private string StartTaking(Component companion, ActionRequest action, bool autonomous = false)
         {
             if (ItemNames.IsFoodWord(action.Item)) return StartTakingFood(companion, action.Amount);
 
@@ -3021,6 +3220,19 @@ namespace OfflineCompanionsAI
                 ? CompanionBridge.FindChestWithAmmo(companion, CompanionBridge.LauncherAmmoType(companion), action.Amount, out items)
                 : CompanionBridge.FindChestWith(companion, action.Item, action.Amount, out items);
             if (chest == null) return ModLang.Pick("No hay ningún cofre utilizable cerca con " + action.Item + ".", "No usable chest nearby with " + action.Item + ".", "Рядом нет доступного сундука с " + action.Item + ".");
+            if (autonomous)
+            {
+                foreach (string prefab in items.Keys)
+                {
+                    if (CompanionBridge.IsRawFood(prefab))
+                    {
+                        return ModLang.Pick(
+                            "Por tu cuenta solo puedes tomar comida preparada de los cofres: los ingredientes crudos, bayas y miel son para cocinar o hacer pociones. Usa item comida para buscar comida preparada.",
+                            "On your own you can only take prepared food from chests: raw ingredients, berries, and honey are reserved for cooking and meads. Use item food to look for prepared food.",
+                            "Самостоятельно ты можешь брать из сундуков только готовую еду: сырые ингредиенты, ягоды и мёд нужны для готовки и зелий. Используй item food для поиска готовой еды.");
+                    }
+                }
+            }
             if (action.Amount <= 0) CompanionBridge.LimitFoodToShare(companion, items);
             _takes[companion] = new TakeTask { Goal = new GiveGoal(Time.time), Chest = chest, Items = items };
             return null;
@@ -3033,7 +3245,7 @@ namespace OfflineCompanionsAI
             {
                 return CompanionBridge.CarriesFood(companion)
                     ? ModLang.Pick("Ya lleva comida suficiente y no necesita tomar más.", "Already carrying enough food and does not need to take more.", "Еды с собой уже достаточно, брать ещё не требуется.")
-                    : ModLang.Pick("No hay comida en ningún cofre utilizable cerca.", "No food in any usable chest nearby.", "В доступных сундуках поблизости нет еды.");
+                    : ModLang.Pick("No hay comida preparada en ningún cofre utilizable cerca.", "No prepared food in any usable chest nearby.", "В доступных сундуках поблизости нет готовой еды.");
             }
             var task = new TakeTask { Goal = new GiveGoal(Time.time), Chest = stops[0].Key, Items = stops[0].Value };
             for (int i = 1; i < stops.Count; i++) task.Next.Enqueue(stops[i]);

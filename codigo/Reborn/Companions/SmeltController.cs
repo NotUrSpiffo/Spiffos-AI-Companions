@@ -369,7 +369,7 @@ public class SmeltController : MonoBehaviour
 				CompanionStatus.Doing(this, "hc_doing_smelt_collect", SName(nearbySmelter));
 				return;
 			}
-			if (num4 > 0)
+			if (num4 >= OfflineCompanionsAI.SmeltPlanner.UrgentGroundDropBatch)
 			{
 				_targetSmelter = nearbySmelter;
 				ClaimSmelter();
@@ -399,6 +399,52 @@ public class SmeltController : MonoBehaviour
 			_scanTimer = 10f;
 			return;
 		}
+		_tempFurnaces.Clear();
+		foreach (Smelter nearbySmelter3 in _nearbySmelters)
+		{
+			if (!(nearbySmelter3 == null) && nearbySmelter3.m_maxFuel != 0 && !s_claimedSmelters.Contains(nearbySmelter3.GetInstanceID()))
+			{
+				_tempFurnaces.Add(nearbySmelter3);
+			}
+		}
+		_tempFurnaces.Sort((Smelter a, Smelter b) =>
+		{
+			ZNetView component4 = a.GetComponent<ZNetView>();
+			ZNetView component5 = b.GetComponent<ZNetView>();
+			ZDO zdoA = component4?.GetZDO();
+			ZDO zdoB = component5?.GetZDO();
+			int urgA = (zdoA != null) ? OfflineCompanionsAI.SmeltPlanner.FurnaceUrgency(zdoA.GetFloat(ZDOVars.s_fuel), a.m_maxFuel, a.m_fuelPerProduct, zdoA.GetInt(ZDOVars.s_queued), a.m_maxOre) : 9;
+			int urgB = (zdoB != null) ? OfflineCompanionsAI.SmeltPlanner.FurnaceUrgency(zdoB.GetFloat(ZDOVars.s_fuel), b.m_maxFuel, b.m_fuelPerProduct, zdoB.GetInt(ZDOVars.s_queued), b.m_maxOre) : 9;
+			int cmp = urgA.CompareTo(urgB);
+			if (cmp != 0)
+			{
+				return cmp;
+			}
+			float num8 = ((zdoA != null) ? ((float)zdoA.GetInt(ZDOVars.s_queued) / (float)Mathf.Max(1, a.m_maxOre)) : 1f);
+			float value = ((zdoB != null) ? ((float)zdoB.GetInt(ZDOVars.s_queued) / (float)Mathf.Max(1, b.m_maxOre)) : 1f);
+			return num8.CompareTo(value);
+		});
+		// Paso 1: hornos parados (con mineral pero sin carbón, o vacíos con mineral disponible) primero.
+		foreach (Smelter tempFurnace in _tempFurnaces)
+		{
+			ZNetView component3 = tempFurnace.GetComponent<ZNetView>();
+			if (component3 == null || component3.GetZDO() == null)
+			{
+				continue;
+			}
+			float num6 = component3.GetZDO().GetFloat(ZDOVars.s_fuel);
+			int num7 = component3.GetZDO().GetInt(ZDOVars.s_queued);
+			bool flag2 = num6 < (float)Mathf.Max(1, tempFurnace.m_fuelPerProduct);
+			bool flag3 = num6 > (float)(tempFurnace.m_maxFuel - 1);
+			if (num7 > 0 && flag2 && !flag3 && TryPlanFuelRefill(tempFurnace))
+			{
+				return;
+			}
+			if (num7 == 0 && tempFurnace.m_maxOre > 0 && TryPlanRefill(tempFurnace))
+			{
+				return;
+			}
+		}
 		_tempKilns.Clear();
 		foreach (Smelter nearbySmelter2 in _nearbySmelters)
 		{
@@ -415,78 +461,78 @@ public class SmeltController : MonoBehaviour
 			float value = ((component5?.GetZDO() != null) ? ((float)component5.GetZDO().GetInt(ZDOVars.s_queued) / (float)Mathf.Max(1, b.m_maxOre)) : 1f);
 			return num8.CompareTo(value);
 		});
+		// Paso 2: carboneras vacías para que no se agote el carbón.
 		foreach (Smelter tempKiln in _tempKilns)
 		{
 			ZNetView component2 = tempKiln.GetComponent<ZNetView>();
-			if (component2 != null && component2.GetZDO() != null && tempKiln.m_maxOre > 0)
-			{
-				int num5 = component2.GetZDO().GetInt(ZDOVars.s_queued);
-				if (num5 > tempKiln.m_maxOre / 2)
-				{
-					if (CompanionsPlugin.LogDetailed)
-					{
-						LogDebug($"  Kiln \"{tempKiln.m_name}\" well-stocked ({num5}/{tempKiln.m_maxOre}) — deferring to furnaces");
-					}
-					continue;
-				}
-			}
-			if (TryPlanRefill(tempKiln))
+			if (component2 != null && component2.GetZDO() != null && component2.GetZDO().GetInt(ZDOVars.s_queued) == 0 && TryPlanRefill(tempKiln))
 			{
 				return;
 			}
 		}
-		_tempFurnaces.Clear();
-		foreach (Smelter nearbySmelter3 in _nearbySmelters)
+		// Paso 3: rellenar mineral y combustible de los hornos parcialmente cargados (nunca gastar carbón en hornos vacíos sin mineral).
+		foreach (Smelter tempFurnace2 in _tempFurnaces)
 		{
-			if (!(nearbySmelter3 == null) && nearbySmelter3.m_maxFuel != 0 && !s_claimedSmelters.Contains(nearbySmelter3.GetInstanceID()))
-			{
-				_tempFurnaces.Add(nearbySmelter3);
-			}
-		}
-		_tempFurnaces.Sort((Smelter a, Smelter b) =>
-		{
-			ZNetView component4 = a.GetComponent<ZNetView>();
-			ZNetView component5 = b.GetComponent<ZNetView>();
-			float num8 = ((component4?.GetZDO() != null) ? ((float)component4.GetZDO().GetInt(ZDOVars.s_queued) / (float)Mathf.Max(1, a.m_maxOre)) : 1f);
-			float value = ((component5?.GetZDO() != null) ? ((float)component5.GetZDO().GetInt(ZDOVars.s_queued) / (float)Mathf.Max(1, b.m_maxOre)) : 1f);
-			return num8.CompareTo(value);
-		});
-		foreach (Smelter tempFurnace in _tempFurnaces)
-		{
-			ZNetView component3 = tempFurnace.GetComponent<ZNetView>();
+			ZNetView component3 = tempFurnace2.GetComponent<ZNetView>();
 			if (component3 == null || component3.GetZDO() == null)
 			{
 				continue;
 			}
 			float num6 = component3.GetZDO().GetFloat(ZDOVars.s_fuel);
 			int num7 = component3.GetZDO().GetInt(ZDOVars.s_queued);
-			bool flag2 = num6 < (float)tempFurnace.m_fuelPerProduct;
-			bool flag3 = num6 > (float)(tempFurnace.m_maxFuel - 1);
-			bool flag4 = num7 == 0;
-			bool flag5 = num7 >= tempFurnace.m_maxOre;
-			if (flag4 && !flag5)
+			bool flag3 = num6 > (float)(tempFurnace2.m_maxFuel - 1);
+			if (num7 < tempFurnace2.m_maxOre && TryPlanRefill(tempFurnace2))
 			{
-				if (TryPlanRefill(tempFurnace) || (!flag3 && TryPlanFuelRefill(tempFurnace)))
+				return;
+			}
+			if (!flag3 && num6 < (float)(tempFurnace2.m_maxFuel / 2) && OfflineCompanionsAI.SmeltPlanner.ShouldFuelFurnace(num7, HasAvailableOre(tempFurnace2), num6, tempFurnace2.m_maxFuel) && TryPlanFuelRefill(tempFurnace2))
+			{
+				return;
+			}
+		}
+		// Paso 4: rellenar carboneras por debajo de la mitad.
+		foreach (Smelter tempKiln2 in _tempKilns)
+		{
+			ZNetView component2 = tempKiln2.GetComponent<ZNetView>();
+			if (component2 != null && component2.GetZDO() != null && tempKiln2.m_maxOre > 0)
+			{
+				int num5 = component2.GetZDO().GetInt(ZDOVars.s_queued);
+				if (num5 > tempKiln2.m_maxOre / 2)
 				{
-					return;
+					if (CompanionsPlugin.LogDetailed)
+					{
+						LogDebug($"  Kiln \"{tempKiln2.m_name}\" well-stocked ({num5}/{tempKiln2.m_maxOre}) — deferring");
+					}
+					continue;
 				}
 			}
-			else if (flag2 && !flag3)
+			if (TryPlanRefill(tempKiln2))
 			{
-				if (TryPlanFuelRefill(tempFurnace))
-				{
-					return;
-				}
+				return;
 			}
-			else if (!flag5)
+		}
+		// Paso 5: ya con todos los hornos y carboneras surtidos, recoger cualquier resto (1-4 objetos) del suelo.
+		foreach (Smelter nearbySmelter5 in _nearbySmelters)
+		{
+			if (nearbySmelter5 == null || s_claimedSmelters.Contains(nearbySmelter5.GetInstanceID()))
 			{
-				if (TryPlanRefill(tempFurnace))
-				{
-					return;
-				}
+				continue;
 			}
-			else if (!flag3 && num6 < (float)(tempFurnace.m_maxFuel / 2) && TryPlanFuelRefill(tempFurnace))
+			int num4 = CountGroundDropsNearSmelter(nearbySmelter5);
+			if (num4 > 0)
 			{
+				_targetSmelter = nearbySmelter5;
+				ClaimSmelter();
+				ClearFollowForMovement();
+				ResetStuck();
+				_collectTriggered = true;
+				_actionTimer = 0f;
+				_phase = SmeltPhase.CollectingOutput;
+				if (CompanionsPlugin.LogNormal)
+				{
+					Log($"→ Collecting {num4} ground drops near \"{nearbySmelter5.m_name}\"");
+				}
+				CompanionStatus.Doing(this, "hc_doing_smelt_collect", SName(nearbySmelter5));
 				return;
 			}
 		}
@@ -891,6 +937,12 @@ public class SmeltController : MonoBehaviour
 		PickUpNearbyDrops();
 		_collectTriggered = false;
 		ScanNearbyChests();
+		if (ShouldFeedCollectedFuelDirectly())
+		{
+			UnclaimSmelter();
+			_phase = SmeltPhase.Scanning;
+			return;
+		}
 		_outputChest = FindChestWithSpace();
 		if (_outputChest != null)
 		{
@@ -1046,8 +1098,22 @@ public class SmeltController : MonoBehaviour
 	private void ScanNearbySmelters()
 	{
 		_nearbySmelters.Clear();
+		HashSet<int> seen = new HashSet<int>();
+		AddSmeltersAround(transform.position, ScanRadius, seen);
+		if (_setup != null && _setup.HasHomePosition() && MHR_ToolKeeper.NearHome(_setup))
+		{
+			AddSmeltersAround(_setup.GetHomePosition(), Mathf.Max(ScanRadius, MHR_ToolKeeper.HomeRange()), seen);
+		}
+		if (CompanionsPlugin.LogDetailed)
+		{
+			LogDebug($"Scan: found {_nearbySmelters.Count} smelters");
+		}
+	}
+
+	private void AddSmeltersAround(Vector3 center, float radius, HashSet<int> seen)
+	{
 		_tempPieces.Clear();
-		Piece.GetAllPiecesInRadius(transform.position, ScanRadius, _tempPieces);
+		Piece.GetAllPiecesInRadius(center, radius, _tempPieces);
 		foreach (Piece tempPiece in _tempPieces)
 		{
 			if (tempPiece == null)
@@ -1055,7 +1121,7 @@ public class SmeltController : MonoBehaviour
 				continue;
 			}
 			Smelter component = tempPiece.GetComponent<Smelter>();
-			if (!(component == null))
+			if (!(component == null) && seen.Add(component.GetInstanceID()))
 			{
 				ZNetView component2 = component.GetComponent<ZNetView>();
 				if (!(component2 == null) && component2.GetZDO() != null)
@@ -1064,10 +1130,87 @@ public class SmeltController : MonoBehaviour
 				}
 			}
 		}
-		if (CompanionsPlugin.LogDetailed)
+	}
+
+	private bool HasAvailableOre(Smelter smelter)
+	{
+		if (smelter == null || smelter.m_conversion == null)
 		{
-			LogDebug($"Scan: found {_nearbySmelters.Count} smelters");
+			return false;
 		}
+		bool isKiln = smelter.m_maxFuel == 0;
+		Inventory inv = _humanoid?.GetInventory();
+		foreach (Smelter.ItemConversion conv in smelter.m_conversion)
+		{
+			if (conv?.m_from == null || (isKiln && conv.m_from.gameObject.name != "Wood"))
+			{
+				continue;
+			}
+			string prefab = conv.m_from.gameObject.name;
+			if (inv != null && CountItemByPrefab(inv, prefab) > 0)
+			{
+				return true;
+			}
+			foreach (Container chest in _nearbyChests)
+			{
+				if (!SkipChest(chest) && chest.GetInventory() != null && CountItemByPrefab(chest.GetInventory(), prefab) > 0)
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	private bool ShouldFeedCollectedFuelDirectly()
+	{
+		Inventory inv = _humanoid?.GetInventory();
+		if (inv == null)
+		{
+			return false;
+		}
+		bool hasCoal = false;
+		foreach (ItemDrop.ItemData item in inv.GetAllItems())
+		{
+			if (item == null || !IsSmeltOutput(item))
+			{
+				continue;
+			}
+			string prefab = item.m_dropPrefab != null ? item.m_dropPrefab.name : null;
+			if (prefab == "Coal")
+			{
+				hasCoal = true;
+			}
+			else
+			{
+				// Lleva lingotes/hilo/harina además de carbón: conviene guardar primero.
+				return false;
+			}
+		}
+		if (!hasCoal)
+		{
+			return false;
+		}
+		foreach (Smelter s in _nearbySmelters)
+		{
+			if (s == null || s.m_maxFuel <= 0 || s.m_fuelItem == null || s.m_fuelItem.gameObject.name != "Coal")
+			{
+				continue;
+			}
+			ZNetView nv = s.GetComponent<ZNetView>();
+			ZDO zdo = nv?.GetZDO();
+			if (zdo == null)
+			{
+				continue;
+			}
+			float fuel = zdo.GetFloat(ZDOVars.s_fuel);
+			int queued = zdo.GetInt(ZDOVars.s_queued);
+			if (fuel <= (float)(s.m_maxFuel - 1) && (queued > 0 || HasAvailableOre(s)))
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private void Log(string msg)
@@ -1357,6 +1500,9 @@ public class SmeltController : MonoBehaviour
 		float num5 = float.MaxValue;
 		string bestPrefab = null;
 		int num6 = 0;
+		List<OfflineCompanionsAI.SmeltPlanner.SourceChest> oreCandidates = new List<OfflineCompanionsAI.SmeltPlanner.SourceChest>();
+		List<string> orePrefabs = new List<string>();
+		List<Container> oreChests = new List<Container>();
 		foreach (Smelter.ItemConversion item2 in smelter.m_conversion)
 		{
 			if (item2?.m_from == null || (flag && item2.m_from.gameObject.name != "Wood"))
@@ -1378,16 +1524,25 @@ public class SmeltController : MonoBehaviour
 				int num7 = CountItemByPrefab(inventory2, text2);
 				if (num7 > 0)
 				{
-					float num8 = Vector3.Distance(transform.position, nearbyChest.transform.position);
-					if (num8 < num5)
+					int idx = oreCandidates.Count;
+					oreCandidates.Add(new OfflineCompanionsAI.SmeltPlanner.SourceChest
 					{
-						container = nearbyChest;
-						num5 = num8;
-						bestPrefab = text2;
-						num6 = num7;
-					}
+						Index = idx,
+						Count = num7,
+						Distance = Vector3.Distance(transform.position, nearbyChest.transform.position)
+					});
+					orePrefabs.Add(text2);
+					oreChests.Add(nearbyChest);
 				}
 			}
+		}
+		int pickedOre = OfflineCompanionsAI.SmeltPlanner.PickSourceChest(oreCandidates, num2);
+		if (pickedOre >= 0)
+		{
+			container = oreChests[pickedOre];
+			bestPrefab = orePrefabs[pickedOre];
+			num6 = oreCandidates[pickedOre].Count;
+			num5 = oreCandidates[pickedOre].Distance;
 		}
 		if (container == null || bestPrefab == null)
 		{
@@ -1493,6 +1648,8 @@ public class SmeltController : MonoBehaviour
 		Container container = null;
 		float num5 = float.MaxValue;
 		int num6 = 0;
+		List<OfflineCompanionsAI.SmeltPlanner.SourceChest> fuelCandidates = new List<OfflineCompanionsAI.SmeltPlanner.SourceChest>();
+		List<Container> fuelChests = new List<Container>();
 		foreach (Container nearbyChest in _nearbyChests)
 		{
 			if (SkipChest(nearbyChest))
@@ -1507,14 +1664,22 @@ public class SmeltController : MonoBehaviour
 			int num7 = CountItemByPrefab(inventory2, fuelPrefab);
 			if (num7 > 0)
 			{
-				float num8 = Vector3.Distance(transform.position, nearbyChest.transform.position);
-				if (num8 < num5)
+				int idx = fuelCandidates.Count;
+				fuelCandidates.Add(new OfflineCompanionsAI.SmeltPlanner.SourceChest
 				{
-					container = nearbyChest;
-					num5 = num8;
-					num6 = num7;
-				}
+					Index = idx,
+					Count = num7,
+					Distance = Vector3.Distance(transform.position, nearbyChest.transform.position)
+				});
+				fuelChests.Add(nearbyChest);
 			}
+		}
+		int pickedFuel = OfflineCompanionsAI.SmeltPlanner.PickSourceChest(fuelCandidates, num2);
+		if (pickedFuel >= 0)
+		{
+			container = fuelChests[pickedFuel];
+			num6 = fuelCandidates[pickedFuel].Count;
+			num5 = fuelCandidates[pickedFuel].Distance;
 		}
 		if (container == null)
 		{
@@ -1855,6 +2020,49 @@ public class SmeltController : MonoBehaviour
 
 	private Container FindChestWithSpace()
 	{
+		List<ItemDrop.ItemData> carried = new List<ItemDrop.ItemData>();
+		Inventory pack = _humanoid?.GetInventory();
+		if (pack != null)
+		{
+			foreach (ItemDrop.ItemData item in pack.GetAllItems())
+			{
+				if (IsSmeltOutput(item))
+				{
+					carried.Add(item);
+				}
+			}
+		}
+		if (carried.Count > 0)
+		{
+			Container sorted = OfflineCompanionsAI.StorageSort.Choose(_nearbyChests, carried, transform.position, (Container chest) =>
+			{
+				if (SkipChest(chest))
+				{
+					return false;
+				}
+				Inventory inv = chest.GetInventory();
+				if (inv == null)
+				{
+					return false;
+				}
+				if (inv.GetEmptySlots() > 0)
+				{
+					return true;
+				}
+				for (int i = 0; i < carried.Count; i++)
+				{
+					if (inv.CanAddItem(carried[i], 1))
+					{
+						return true;
+					}
+				}
+				return false;
+			});
+			if (sorted != null)
+			{
+				return sorted;
+			}
+		}
 		Container result = null;
 		float num = float.MaxValue;
 		foreach (Container nearbyChest in _nearbyChests)

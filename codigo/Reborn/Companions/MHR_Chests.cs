@@ -15,9 +15,11 @@ public static class MHR_Chests
 
 	private static int s_mask = -1;
 
-	// Cofres que abrió un compañero: siguen contando como suyos unos segundos, para que otro compañero espere su turno
-	// en vez de elegir otro cofre.
+	// Cofres que abrió uno o más compañeros: varios compañeros pueden usar el mismo cofre a la vez,
+	// respetando siempre cuando lo tiene abierto un jugador humano.
 	private static readonly Dictionary<int, float> s_held = new Dictionary<int, float>();
+
+	private static readonly Dictionary<int, int> s_openCount = new Dictionary<int, int>();
 
 	private static readonly FieldInfo s_guiContainer = HarmonyLib.AccessTools.Field(typeof(InventoryGui), "m_currentContainer");
 
@@ -170,6 +172,7 @@ public static class MHR_Chests
 		if (Time.time - value > HoldWait || !InUse(c) || PlayerHas(c))
 		{
 			s_held.Remove(instanceID);
+			s_openCount.Remove(instanceID);
 			return false;
 		}
 		return true;
@@ -177,6 +180,14 @@ public static class MHR_Chests
 
 	public static bool Busy(Container c)
 	{
+		if (c == null)
+		{
+			return true;
+		}
+		if (PlayerHas(c))
+		{
+			return true;
+		}
 		if (InUse(c))
 		{
 			return !CompanionHeld(c);
@@ -207,7 +218,7 @@ public static class MHR_Chests
 
 	public static bool Open(Container c)
 	{
-		if (c == null || InUse(c))
+		if (c == null || Busy(c))
 		{
 			return false;
 		}
@@ -221,8 +232,14 @@ public static class MHR_Chests
 			return false;
 		}
 		Claim(c);
-		c.SetInUse(inUse: true);
-		s_held[c.GetInstanceID()] = Time.time;
+		int id = c.GetInstanceID();
+		s_held[id] = Time.time;
+		s_openCount.TryGetValue(id, out int count);
+		s_openCount[id] = count + 1;
+		if (!c.IsInUse())
+		{
+			c.SetInUse(inUse: true);
+		}
 		return true;
 	}
 
@@ -230,6 +247,19 @@ public static class MHR_Chests
 	{
 		if (!(c == null) && !(Player.m_localPlayer == null))
 		{
+			int id = c.GetInstanceID();
+			if (s_openCount.TryGetValue(id, out int count) && count > 1)
+			{
+				s_openCount[id] = count - 1;
+				s_held[id] = Time.time;
+				return;
+			}
+			s_openCount.Remove(id);
+			s_held.Remove(id);
+			if (PlayerHas(c))
+			{
+				return;
+			}
 			ZNetView component = NetOf(c);
 			if (!(component == null) && component.IsValid())
 			{

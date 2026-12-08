@@ -75,7 +75,9 @@ namespace OfflineCompanionsAI
         MarkPlace,
         ForgetPlace,
         GoToPlace,
-        Explore
+        Explore,
+        SetRole,
+        BoardShip
     }
 
     public sealed class ActionRequest
@@ -120,6 +122,8 @@ namespace OfflineCompanionsAI
         private const string SetJobTool = "set_job";
         private const string SetFollowTool = "set_follow";
         private const string SetStanceTool = "set_stance";
+        private const string SetRoleTool = "set_role";
+        private const string BoardShipTool = "board_ship";
         private const string AttackTool = "attack";
         private const string GoToTool = "go_to";
         private const string UseLookedAtTool = "use_looked_at";
@@ -430,6 +434,14 @@ namespace OfflineCompanionsAI
             }
         }
 
+        private static readonly Dictionary<string, LocalizedOption> CombatRoleChoices = new Dictionary<string, LocalizedOption>
+        {
+            { "auto", Entry(0, "rol de combate automático", "automatic combat role", "автоматическая боевая роль") },
+            { "tank", Entry(1, "rol de tanque (contener enemigos pesados y proteger al grupo)", "tank role (hold heavy enemies and protect the party)", "роль танка (сдерживать тяжёлых врагов и защищать отряд)") },
+            { "ranged", Entry(2, "rol a distancia (arco o ballesta desde lejos)", "ranged role (bow or crossbow from afar)", "роль стрелка (лук или арбалет на дистанции)") },
+            { "magic", Entry(3, "rol de magia (bastones de Eitr desde atrás)", "magic role (Eitr staves from the backline)", "роль мага (посохи эйтра из тыла)") }
+        };
+
         private static readonly Dictionary<string, LocalizedOption> MarkTargets = new Dictionary<string, LocalizedOption>
         {
             { "player", Entry(MarkAtPlayer, "donde está el jugador", "where the player is", "где находится игрок") },
@@ -673,9 +685,9 @@ namespace OfflineCompanionsAI
                     ["required"] = new JArray("item")
                 }),
                 Tool(TakeTool, ModLang.Pick(
-                    "Va al cofre, hasta unos 30 m, que contenga un objeto y lo saca; si ninguno lo tiene, te lo dice, así que úsalo directamente sin mirar antes. Úsalo con \"saca madera del cofre\" o \"agarra flechas\"; item flechas sirve para cualquier munición. Para buscar qué comer, usa item comida sin amount: coge una parte de hasta " + FoodPlan.Kinds + " comidas distintas, aunque estén en varios cofres. Conserva el equipo, la munición y la comida que coja. Después puede dárselo al jugador con give_items y last_task.",
-                    "Walks to a chest within about 30 m that contains an item and takes it; if none has it, it tells you, so call it directly without checking first. Use for \"take wood from the chest\" or \"grab arrows\"; item arrows works for any ammo. To get food to eat, use item food without amount: takes a share of up to " + FoodPlan.Kinds + " different foods, even across multiple chests. Keeps gear, ammo, and food taken. Can then hand it to the player with give_items and last_task.",
-                    "Идёт к сундуку в радиусе около 30 м, где есть нужный предмет, и забирает его; если его нет ни в одном, ты об этом узнаешь, поэтому вызывай сразу, без предварительной проверки. Используй для «возьми дерево из сундука» или «захвати стрелы»; item arrows подходит для любых боеприпасов. Чтобы взять еду, используй item food без amount: берёт долю до " + FoodPlan.Kinds + " разных блюд, даже из нескольких сундуков. Взятое снаряжение, боеприпасы и еду оставляет себе. Затем может отдать это игроку через give_items с last_task."), new JObject
+                    "Va al cofre, hasta unos 30 m, que contenga un objeto y lo saca; si ninguno lo tiene, te lo dice, así que úsalo directamente sin mirar antes. Úsalo con \"saca madera del cofre\" o \"agarra flechas\"; item flechas sirve para cualquier munición. Para buscar qué comer, usa item comida sin amount: coge solo comida preparada (sin bayas, miel ni ingredientes crudos) de hasta " + FoodPlan.Kinds + " platos distintos, aunque estén en varios cofres. Conserva el equipo, la munición y la comida que coja. Después puede dárselo al jugador con give_items y last_task.",
+                    "Walks to a chest within about 30 m that contains an item and takes it; if none has it, it tells you, so call it directly without checking first. Use for \"take wood from the chest\" or \"grab arrows\"; item arrows works for any ammo. To get food to eat, use item food without amount: takes only prepared/cooked food (never raw berries, honey, or crops) of up to " + FoodPlan.Kinds + " different dishes, even across multiple chests. Keeps gear, ammo, and food taken. Can then hand it to the player with give_items and last_task.",
+                    "Идёт к сундуку в радиусе около 30 м, где есть нужный предмет, и забирает его; если его нет ни в одном, ты об этом узнаешь, поэтому вызывай сразу, без предварительной проверки. Используй для «возьми дерево из сундука» или «захвати стрелы»; item arrows подходит для любых боеприпасов. Чтобы взять еду, используй item food без amount: берёт только готовую еду (без сырых ягод, мёда и ингредиентов) до " + FoodPlan.Kinds + " разных блюд, даже из нескольких сундуков. Взятое снаряжение, боеприпасы и еду оставляет себе. Затем может отдать это игроку через give_items с last_task."), new JObject
                 {
                     ["type"] = "object",
                     ["properties"] = new JObject
@@ -715,6 +727,21 @@ namespace OfflineCompanionsAI
                     "Cambia la postura de combate del compañero.",
                     "Changes the companion's combat stance.",
                     "Меняет боевую стойку спутника."), "stance", Stances),
+                ChoiceTool(SetRoleTool, ModLang.Pick(
+                    "Cambia el rol táctico de combate: tank (tanque que atrae enemigos pesados y protege al grupo), ranged (arquero que mantiene distancia), magic (mago con bastones de Eitr desde atrás) o auto.",
+                    "Changes the tactical combat role: tank (taunts heavy enemies and protects the party), ranged (keeps distance with bow/crossbow), magic (casts Eitr staves from the backline), or auto.",
+                    "Меняет тактическую боевую роль: tank (танк, отвлекающий тяжёлых врагов и защищающий отряд), ranged (стрелок на дистанции), magic (маг с посохами эйтра из тыла) или auto."), "role", CombatRoleChoices),
+                Tool(BoardShipTool, ModLang.Pick(
+                    "Hace que el compañero suba al barco cercano (o donde está el jugador) y se siente en cubierta sin empujar ni caer al agua. Si disembark es true, baja del barco y vuelve a seguir al jugador. Úsalo con «suban al barco», «al barco» o «bájense del barco».",
+                    "Makes the companion board the nearby ship (or the player's ship) and sit safely on deck without pushing or falling overboard. If disembark is true, leaves the ship and follows the player. Use for \"board the ship\", \"get on the boat\", or \"get off the boat\".",
+                    "Приказывает спутнику подняться на ближайший корабль (или корабль игрока) и безопасно сесть на палубе. Если disembark равно true, сходит с корабля и следует за игроком. Используй для «на корабль», «садитесь в лодку» или «сойдите с корабля»."), new JObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JObject
+                    {
+                        ["disembark"] = new JObject { ["type"] = "boolean", ["description"] = ModLang.Pick("true para bajar del barco; omite o false para subir.", "true to leave the ship; omit or false to board.", "true, чтобы сойти с корабля; не указывай или false, чтобы подняться.") }
+                    }
+                }),
                 Tool(SetFollowTool, ModLang.Pick(
                     "Hace que el compañero siga al jugador o que se quede donde está. Seguir al jugador termina los trabajos que se hacen en un lugar fijo.",
                     "Makes the companion follow the player or stay where they are. Following the player ends jobs tied to a fixed spot.",
@@ -1175,6 +1202,20 @@ namespace OfflineCompanionsAI
                     return gather;
                 case SetStanceTool:
                     return FromTable(ActionKind.SetStance, Stances, args, "stance", out error);
+                case SetRoleTool:
+                    return FromTable(ActionKind.SetRole, CombatRoleChoices, args, "role", out error);
+                case BoardShipTool:
+                    {
+                        bool disembark = args["disembark"] != null && args["disembark"].Type == JTokenType.Boolean && args["disembark"].Value<bool>();
+                        return new ActionRequest
+                        {
+                            Kind = ActionKind.BoardShip,
+                            Value = disembark ? 1 : 0,
+                            Description = disembark
+                                ? ModLang.Pick("bajar del barco", "get off the ship", "сойти с корабля")
+                                : ModLang.Pick("subir al barco y sentarse en cubierta", "board the ship and take a seat", "подняться на корабль и занять место")
+                        };
+                    }
                 case AttackTool:
                     return FromTable(ActionKind.Attack, AttackTargets, args, "target", out error);
                 case GoToTool:
@@ -1300,6 +1341,7 @@ namespace OfflineCompanionsAI
                 case ActionKind.SetJob:
                 case ActionKind.SetFollow:
                 case ActionKind.SetStance:
+                case ActionKind.SetRole:
                 case ActionKind.SetHome:
                 case ActionKind.SetOption:
                 case ActionKind.Consume:
@@ -1351,7 +1393,7 @@ namespace OfflineCompanionsAI
 
         public static bool ClearsQueue(ActionKind kind)
         {
-            return kind == ActionKind.ComeHere || kind == ActionKind.CancelOrders;
+            return kind == ActionKind.ComeHere || kind == ActionKind.CancelOrders || kind == ActionKind.BoardShip;
         }
 
         private static ActionRequest Simple(ActionKind kind, string description)

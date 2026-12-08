@@ -22,6 +22,10 @@ namespace OfflineCompanionsAI
         public static Action<TtsProvider> SetTtsProvider;
         public static Action<Component, string, string> OnTestVoice;
         public static Func<IList<TtsVoiceInfo>> GetAvailableVoices;
+        public static Func<Component, string, CharacterProfile, string> OnExportCharacter;
+        public static Func<List<KeyValuePair<string, string>>> ListExportedCharacters;
+        public static Func<string, CharacterExport> OnLoadExportedCharacter;
+        public static Func<Component, string, bool> OnApplyAppearance;
 
         /// <summary>Evita que la misma pulsación de Esc que cierra el editor abra el menú del juego.</summary>
         internal static int BlockMenuUntilFrame { get; private set; }
@@ -40,6 +44,11 @@ namespace OfflineCompanionsAI
         private Func<string> _emptyHintProvider;
         private bool _forget;
         private SaveHandler _onSave;
+        private bool _showImportList;
+        private bool _importAppearance = true;
+        private string _pendingAppearance;
+        private string _transferNotice;
+        private List<KeyValuePair<string, string>> _exportFiles;
         private Rect _window;
         private Vector2 _scroll;
         private GUIStyle _label;
@@ -68,6 +77,11 @@ namespace OfflineCompanionsAI
             _emptyHintProvider = emptyHintProvider;
             _forget = false;
             _onSave = onSave;
+            _showImportList = false;
+            _importAppearance = true;
+            _pendingAppearance = null;
+            _transferNotice = null;
+            _exportFiles = null;
             _scroll = Vector2.zero;
             _window = default;
             IsOpen = true;
@@ -142,6 +156,7 @@ namespace OfflineCompanionsAI
             _scroll = GUILayout.BeginScrollView(_scroll);
             DrawLanguageSelector();
             DrawTtsSelector();
+            DrawImportExport();
             string emptyHint = _emptyHintProvider != null ? _emptyHintProvider() : _emptyHint;
             _edit.Instructions = Field(
                 ModLang.Pick("Instrucciones", "Instructions", "Инструкции"),
@@ -150,6 +165,7 @@ namespace OfflineCompanionsAI
                 170f);
             DrawPresets();
             DrawInclination();
+            DrawCombatRole();
             DrawVoiceField();
             _edit.Lore = Field(
                 ModLang.Pick("Historia", "Backstory", "Предыстория"),
@@ -198,12 +214,15 @@ namespace OfflineCompanionsAI
             if (GUILayout.Button(ModLang.Pick("Guardar", "Save", "Сохранить"), _button, GUILayout.Width(150f), GUILayout.Height(44f)))
             {
                 SaveHandler save = _onSave;
+                Component target = _editing;
                 CharacterProfile result = _edit;
                 MemoryTexts memories = _memories;
+                string pendingAppearance = _pendingAppearance;
                 bool forget = _forget;
                 bool profileChanged = !result.SameContentAs(_original);
                 bool memoriesChanged = !memories.SameAs(_originalMemories);
                 Close();
+                if (!string.IsNullOrWhiteSpace(pendingAppearance)) OnApplyAppearance?.Invoke(target, pendingAppearance);
                 if (profileChanged || memoriesChanged || forget) save(result, profileChanged, memories, memoriesChanged, forget);
                 return;
             }
@@ -351,6 +370,102 @@ namespace OfflineCompanionsAI
             GUILayout.Space(10f);
         }
 
+        private void DrawCombatRole()
+        {
+            GUILayout.Label(ModLang.Pick("Rol de combate", "Combat Role", "Боевая роль"), _label);
+            GUILayout.Label(ModLang.Pick(
+                "Tanque: prioriza y atrae enemigos pesados para proteger al grupo. Distancia: mantiene arco/ballesta lejos del peligro. Magia: usa bastones de Eitr desde la retaguardia.",
+                "Tank: prioritizes and taunts heavy enemies to protect the party. Ranged: keeps bow/crossbow at safe range. Magic: casts Eitr staves from the backline.",
+                "Танк: отвлекает тяжёлых врагов и защищает отряд. Стрелок: держит дистанцию с луком/арбалетом. Маг: использует посохи эйтра из тыла."));
+            GUILayout.BeginHorizontal();
+            string current = CombatRoles.Normalize(_edit.CombatRole);
+            string[] roles = { CombatRoles.Auto, CombatRoles.Tank, CombatRoles.Ranged, CombatRoles.Magic };
+            for (int i = 0; i < roles.Length; i++)
+            {
+                string key = roles[i];
+                if (GUILayout.Toggle(current == key, CombatRoles.Label(key), _button)) _edit.CombatRole = key;
+            }
+            GUILayout.EndHorizontal();
+            GUILayout.Space(10f);
+        }
+
+        private void DrawImportExport()
+        {
+            if (OnExportCharacter == null && ListExportedCharacters == null) return;
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(ModLang.Pick("Ficha JSON:", "JSON Card:", "Карточка JSON:"), _label, GUILayout.Width(170f));
+            if (OnExportCharacter != null && GUILayout.Button(ModLang.Pick("Exportar JSON", "Export JSON", "Экспорт JSON"), _button, GUILayout.Width(165f), GUILayout.Height(34f)))
+            {
+                _transferNotice = OnExportCharacter(_editing, _companionName, _edit);
+                if (_showImportList && ListExportedCharacters != null) _exportFiles = ListExportedCharacters();
+            }
+            if (ListExportedCharacters != null && GUILayout.Button(
+                _showImportList
+                    ? ModLang.Pick("Cerrar lista", "Hide list", "Скрыть список")
+                    : ModLang.Pick("Importar JSON", "Import JSON", "Импорт JSON"),
+                _button, GUILayout.Width(165f), GUILayout.Height(34f)))
+            {
+                _showImportList = !_showImportList;
+                if (_showImportList) _exportFiles = ListExportedCharacters();
+            }
+            GUILayout.FlexibleSpace();
+            GUILayout.EndHorizontal();
+
+            if (!string.IsNullOrEmpty(_transferNotice))
+            {
+                GUILayout.Label(_transferNotice);
+            }
+
+            if (_showImportList)
+            {
+                GUILayout.BeginVertical(GUI.skin.box);
+                _importAppearance = GUILayout.Toggle(_importAppearance, ModLang.Pick(
+                    " Aplicar también la apariencia (cabello, piel, género) al guardar",
+                    " Also apply appearance (hair, skin, model) when saving",
+                    " Также применить внешность (волосы, кожу, модель) при сохранении"));
+                if (_exportFiles == null || _exportFiles.Count == 0)
+                {
+                    GUILayout.Label(ModLang.Pick(
+                        "No hay fichas exportadas todavía. Pulsa «Exportar JSON» o coloca archivos .json en la carpeta exportados.",
+                        "No exported character cards yet. Click \"Export JSON\" or place .json files in the exportados folder.",
+                        "Экспортированных карточек пока нет. Нажми «Экспорт JSON» или помести .json-файлы в папку exportados."));
+                }
+                else
+                {
+                    for (int i = 0; i < _exportFiles.Count; i++)
+                    {
+                        KeyValuePair<string, string> entry = _exportFiles[i];
+                        if (GUILayout.Button(ModLang.Pick("Cargar: ", "Load: ", "Загрузить: ") + entry.Key, _button, GUILayout.Height(32f)))
+                        {
+                            CharacterExport loaded = OnLoadExportedCharacter?.Invoke(entry.Value);
+                            if (loaded == null)
+                            {
+                                _transferNotice = ModLang.Pick("No se pudo leer el archivo JSON.", "Could not read the JSON file.", "Не удалось прочитать файл JSON.");
+                            }
+                            else
+                            {
+                                CharacterProfile imported = loaded.ToProfile();
+                                _edit.Instructions = imported.Instructions;
+                                _edit.Lore = imported.Lore;
+                                _edit.Rules = imported.Rules;
+                                _edit.Inclination = imported.Inclination;
+                                _edit.CombatRole = imported.CombatRole;
+                                _edit.Voice = imported.Voice;
+                                _pendingAppearance = _importAppearance ? loaded.Appearance : null;
+                                _showImportList = false;
+                                _transferNotice = ModLang.Pick(
+                                    "Ficha cargada desde " + entry.Key + ". Pulsa Guardar para aplicarla.",
+                                    "Card loaded from " + entry.Key + ". Click Save to apply it.",
+                                    "Карточка загружена из " + entry.Key + ". Нажми «Сохранить», чтобы применить.");
+                            }
+                        }
+                    }
+                }
+                GUILayout.EndVertical();
+            }
+            GUILayout.Space(8f);
+        }
+
         private string Field(string title, string hint, string value, float height)
         {
             GUILayout.Label(title, _label);
@@ -378,7 +493,7 @@ namespace OfflineCompanionsAI
         [HarmonyPostfix]
         private static void Postfix(ref bool __result)
         {
-            if (CharacterEditor.IsOpen) __result = false;
+            if (CharacterEditor.IsOpen || PartyOverviewPanel.IsOpen) __result = false;
         }
     }
 
@@ -390,14 +505,14 @@ namespace OfflineCompanionsAI
         [HarmonyPostfix]
         private static void PlayerTakeInput(ref bool __result)
         {
-            if (CharacterEditor.IsOpen) __result = false;
+            if (CharacterEditor.IsOpen || PartyOverviewPanel.IsOpen) __result = false;
         }
 
         [HarmonyPatch(typeof(PlayerController), "TakeInput")]
         [HarmonyPostfix]
         private static void ControllerTakeInput(ref bool __result)
         {
-            if (CharacterEditor.IsOpen) __result = false;
+            if (CharacterEditor.IsOpen || PartyOverviewPanel.IsOpen) __result = false;
         }
 
         // El movimiento, el mapa, el menú, el chat y el cursor consultan esto antes de leer el teclado.
@@ -405,7 +520,7 @@ namespace OfflineCompanionsAI
         [HarmonyPostfix]
         private static void TextInputVisible(ref bool __result)
         {
-            if (CharacterEditor.IsOpen) __result = true;
+            if (CharacterEditor.IsOpen || PartyOverviewPanel.IsOpen) __result = true;
         }
 
         /// <summary>Hace que el compañero espere con el mismo mecanismo que usa la rueda de órdenes.</summary>
@@ -421,14 +536,17 @@ namespace OfflineCompanionsAI
         [HarmonyPostfix]
         private static void InRadial(ref bool __result)
         {
-            if (CharacterEditor.IsOpen) __result = true;
+            if (CharacterEditor.IsOpen || PartyOverviewPanel.IsOpen) __result = true;
         }
 
         [HarmonyPatch(typeof(Menu), "Show")]
         [HarmonyPrefix]
         private static bool MenuShow()
         {
-            return !CharacterEditor.IsOpen && Time.frameCount > CharacterEditor.BlockMenuUntilFrame;
+            return !CharacterEditor.IsOpen
+                && !PartyOverviewPanel.IsOpen
+                && Time.frameCount > CharacterEditor.BlockMenuUntilFrame
+                && Time.frameCount > PartyOverviewPanel.BlockMenuUntilFrame;
         }
     }
 }

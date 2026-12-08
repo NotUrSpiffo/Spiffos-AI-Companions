@@ -361,6 +361,8 @@ public class CookController : MonoBehaviour
 		}
 	}
 
+	private float _chestWaitTimer;
+
 	private Task PickTask()
 	{
 		foreach (CookingStation cooker in _cookers)
@@ -373,6 +375,30 @@ public class CookController : MonoBehaviour
 					Cooker = cooker
 				};
 			}
+		}
+		// Si el jugador pidió cocinar un plato concreto, ir directo a ese plato en vez de perder tiempo en colmenas, fermentadores u hornos ajenos.
+		if (!string.IsNullOrEmpty(OfflineCompanionsAI.BehaviorOverrides.CookFood))
+		{
+			Task orderedFood = FoodTask();
+			if (orderedFood != null)
+			{
+				return orderedFood;
+			}
+			int carriedOrdered = LedgerCarried();
+			if (carriedOrdered >= 10)
+			{
+				Task storeOrdered = StoreTask();
+				if (storeOrdered != null)
+				{
+					return storeOrdered;
+				}
+			}
+			Task stokeOrdered = StokeTask();
+			if (stokeOrdered != null)
+			{
+				return stokeOrdered;
+			}
+			return (carriedOrdered > 0) ? StoreTask() : null;
 		}
 		foreach (Fermenter fermenter in _fermenters)
 		{
@@ -1675,15 +1701,19 @@ public class CookController : MonoBehaviour
 
 	private bool OpenChest(Container chest, float dt)
 	{
-		if (!_chestOpen && MHR_Chests.CompanionHeld(chest))
-		{
-			return false;
-		}
 		if (!_chestOpen && !MHR_Chests.Open(chest))
 		{
+			_chestWaitTimer += dt;
+			if (_chestWaitTimer < 8f)
+			{
+				_ai?.LookAtPoint(chest.transform.position);
+				return false;
+			}
+			_chestWaitTimer = 0f;
 			Abort("someone has the chest open");
 			return false;
 		}
+		_chestWaitTimer = 0f;
 		if (!_chestOpen)
 		{
 			_chestOpen = true;
@@ -1700,9 +1730,10 @@ public class CookController : MonoBehaviour
 	{
 		if (_chestOpen && _chest != null)
 		{
-			_chest.SetInUse(inUse: false);
+			MHR_Chests.Close(_chest);
 		}
 		_chestOpen = false;
+		_chestWaitTimer = 0f;
 	}
 
 	private Container ChestWith(string item)
@@ -1710,7 +1741,7 @@ public class CookController : MonoBehaviour
 		List<Container> list = new List<Container>();
 		foreach (Container chest in _chests)
 		{
-			if (chest != null && !chest.IsInUse() && !_unreachable.Contains(chest.GetInstanceID()) && HasItem(chest.GetInventory(), item))
+			if (chest != null && !MHR_Chests.Busy(chest) && !_unreachable.Contains(chest.GetInstanceID()) && HasItem(chest.GetInventory(), item))
 			{
 				list.Add(chest);
 			}
@@ -1749,7 +1780,7 @@ public class CookController : MonoBehaviour
 		float num3 = float.MaxValue;
 		foreach (Container chest in _chests)
 		{
-			if (chest == null || chest.IsInUse() || _unreachable.Contains(chest.GetInstanceID()))
+			if (chest == null || MHR_Chests.Busy(chest) || _unreachable.Contains(chest.GetInstanceID()))
 			{
 				continue;
 			}

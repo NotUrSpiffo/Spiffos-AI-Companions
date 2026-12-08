@@ -590,6 +590,23 @@ public class CompanionInteract : MonoBehaviour
 			return true;
 		}
 		ItemDrop.ItemData.ItemType itemType = item.m_shared.m_itemType;
+		if (itemType == ItemDrop.ItemData.ItemType.Ammo && !string.IsNullOrEmpty(item.m_shared.m_ammoType))
+		{
+			Inventory inv = humanoid?.GetInventory();
+			if (inv != null)
+			{
+				foreach (ItemDrop.ItemData carried in inv.GetAllItems())
+				{
+					if (carried != null && carried.m_shared != null && carried.IsEquipable()
+						&& carried.m_shared.m_itemType != ItemDrop.ItemData.ItemType.Ammo
+						&& carried.m_shared.m_itemType != ItemDrop.ItemData.ItemType.AmmoNonEquipable
+						&& carried.m_shared.m_ammoType == item.m_shared.m_ammoType)
+					{
+						return true;
+					}
+				}
+			}
+		}
 		if (itemType == ItemDrop.ItemData.ItemType.Consumable && (item.m_shared.m_food > 0f || item.m_shared.m_foodStamina > 0f || item.m_shared.m_foodEitr > 0f))
 		{
 			return true;
@@ -1765,6 +1782,7 @@ public class CompanionInteract : MonoBehaviour
 				if (!(component2 == null))
 				{
 					component2.SetPendingDeposit(chest, component);
+					component2.PendingDepositDirect = !OfflineCompanionsAI.BehaviorOverrides.StoreOnly.ContainsKey(setup.gameObject);
 					num++;
 				}
 			}

@@ -24,6 +24,8 @@ internal static class MHR_Recover
 
 	internal static readonly int RecoverPickupHash = "HC_RecoverPickup".GetStableHashCode();
 
+	internal static readonly int PendingStanceHash = "HC_RecoverPendingStance".GetStableHashCode();
+
 	private static readonly Dictionary<int, State> s_state = new Dictionary<int, State>();
 
 	private static readonly Dictionary<int, KeyValuePair<float, TombStone>> s_tombCache = new Dictionary<int, KeyValuePair<float, TombStone>>();
@@ -45,6 +47,7 @@ internal static class MHR_Recover
 		if (!(mode != "RecoverFirst"))
 		{
 			zdo.Set(RecoveringHash, value: true);
+			zdo.Set(PendingStanceHash, value: false);
 			zdo.Set(RecoverStanceHash, diedStance);
 			zdo.Set(RecoverPickupHash, autoPickup);
 			zdo.Set(CompanionSetup.AutoPickupHash, value: false);
@@ -53,6 +56,37 @@ internal static class MHR_Recover
 				CompanionsPlugin.Log.LogInfo("[Recover] Revived Passive with auto-pickup off - getting its gear back before going back to stance " + diedStance);
 			}
 		}
+	}
+
+	internal static int EffectiveCombatStance(ZDO zdo)
+	{
+		if (zdo == null)
+		{
+			return 0;
+		}
+		if (zdo.GetBool(RecoveringHash) || zdo.GetBool(PendingStanceHash))
+		{
+			return zdo.GetInt(RecoverStanceHash);
+		}
+		return zdo.GetInt(CompanionSetup.CombatStanceHash);
+	}
+
+	internal static bool EffectiveAutoPickup(ZDO zdo)
+	{
+		if (zdo == null)
+		{
+			return true;
+		}
+		if (zdo.GetBool(RecoveringHash))
+		{
+			return zdo.GetBool(RecoverPickupHash, defaultValue: true);
+		}
+		return zdo.GetBool(CompanionSetup.AutoPickupHash, defaultValue: true);
+	}
+
+	private static bool HasRealWeapon(Humanoid humanoid)
+	{
+		return humanoid != null && humanoid.GetCurrentWeapon() != null && humanoid.GetCurrentWeapon() != humanoid.m_unarmedWeapon?.m_itemData;
 	}
 
 	internal static bool IsRecovering(Component c)
@@ -72,10 +106,15 @@ internal static class MHR_Recover
 	internal static void Cancel(CompanionSetup cs)
 	{
 		ZDO zDO = cs?.GetComponent<ZNetView>()?.GetZDO();
-		if (zDO != null && zDO.GetBool(RecoveringHash))
+		if (zDO != null && (zDO.GetBool(RecoveringHash) || zDO.GetBool(PendingStanceHash)))
 		{
+			bool wasRecovering = zDO.GetBool(RecoveringHash);
 			zDO.Set(RecoveringHash, value: false);
-			zDO.Set(CompanionSetup.AutoPickupHash, zDO.GetBool(RecoverPickupHash, defaultValue: true));
+			zDO.Set(PendingStanceHash, value: false);
+			if (wasRecovering)
+			{
+				zDO.Set(CompanionSetup.AutoPickupHash, zDO.GetBool(RecoverPickupHash, defaultValue: true));
+			}
 			s_state.Remove(cs.gameObject.GetInstanceID());
 			if (CompanionsPlugin.LogNormal)
 			{
@@ -175,7 +214,13 @@ internal static class MHR_Recover
 	internal static void Tick(CompanionSetup cs)
 	{
 		ZDO zDO = cs?.GetComponent<ZNetView>()?.GetZDO();
-		if (zDO == null || !zDO.GetBool(RecoveringHash))
+		if (zDO == null)
+		{
+			return;
+		}
+		bool recovering = zDO.GetBool(RecoveringHash);
+		bool pendingStance = !recovering && zDO.GetBool(PendingStanceHash);
+		if (!recovering && !pendingStance)
 		{
 			return;
 		}
@@ -194,6 +239,21 @@ internal static class MHR_Recover
 		Character component = cs.GetComponent<Character>();
 		if (component == null || component.IsDead())
 		{
+			return;
+		}
+		if (pendingStance)
+		{
+			if (HasRealWeapon(component as Humanoid))
+			{
+				int restored = zDO.GetInt(RecoverStanceHash);
+				zDO.Set(PendingStanceHash, value: false);
+				zDO.Set(CompanionSetup.CombatStanceHash, restored);
+				s_state.Remove(instanceID);
+				if (CompanionsPlugin.LogNormal)
+				{
+					CompanionsPlugin.Log.LogInfo("[Recover] Weapon equipped - back to stance " + restored);
+				}
+			}
 			return;
 		}
 		if (OwnTombWithItems(cs, zDO, out var tomb))
@@ -221,7 +281,7 @@ internal static class MHR_Recover
 			return;
 		}
 		Humanoid humanoid = component as Humanoid;
-		bool flag = humanoid != null && humanoid.GetCurrentWeapon() != null && humanoid.GetCurrentWeapon() != humanoid.m_unarmedWeapon?.m_itemData;
+		bool flag = HasRealWeapon(humanoid);
 		if (zDO.GetLong(CompanionSetup.TombstoneIdHash, 0L) != 0L && !flag)
 		{
 			if (value.NoTombSince < 0f)
@@ -233,10 +293,10 @@ internal static class MHR_Recover
 				value.Status = "hc_status_recover_far";
 				return;
 			}
-			End(cs, zDO, restoreStance: false);
+			End(cs, zDO, restoreStance: false, keepPendingStance: true);
 			if (CompanionsPlugin.LogNormal)
 			{
-				CompanionsPlugin.Log.LogInfo("[Recover] Its tombstone is out of reach - staying Passive until you set a stance");
+				CompanionsPlugin.Log.LogInfo("[Recover] Its tombstone is out of reach - staying Passive until equipped or stance changed (saved stance " + zDO.GetInt(RecoverStanceHash) + ")");
 			}
 			cs.GetComponent<CompanionTalk>()?.Speak(ModLocalization.Loc("hc_speech_recover_far"), CompanionTalk.Priority.Problem, "recover:far");
 			return;
@@ -253,7 +313,7 @@ internal static class MHR_Recover
 		else if (!(time - value.GearSince < 1.5f))
 		{
 			cs.GetComponent<CompanionFood>()?.EatNow();
-			End(cs, zDO, flag);
+			End(cs, zDO, restoreStance: true, keepPendingStance: false);
 			if (flag)
 			{
 				cs.GetComponent<CompanionTalk>()?.Speak(ModLocalization.Loc("hc_speech_recover_done"), CompanionTalk.Priority.Event, "recover:done");
@@ -261,9 +321,10 @@ internal static class MHR_Recover
 		}
 	}
 
-	private static void End(CompanionSetup cs, ZDO zdo, bool restoreStance)
+	private static void End(CompanionSetup cs, ZDO zdo, bool restoreStance, bool keepPendingStance = false)
 	{
 		zdo.Set(RecoveringHash, value: false);
+		zdo.Set(PendingStanceHash, keepPendingStance);
 		zdo.Set(CompanionSetup.AutoPickupHash, zdo.GetBool(RecoverPickupHash, defaultValue: true));
 		if (restoreStance)
 		{

@@ -244,7 +244,8 @@ namespace OfflineCompanionsAI
             var result = new List<ChatMessage>();
             for (int i = System.Math.Max(0, Recent.Count - keep); i < Recent.Count; i++)
             {
-                result.Add(new ChatMessage(Recent[i].Role, Recent[i].Content));
+                string content = EmoteCatalog.StripTags(Recent[i].Content);
+                result.Add(new ChatMessage(Recent[i].Role, content));
             }
             return result;
         }

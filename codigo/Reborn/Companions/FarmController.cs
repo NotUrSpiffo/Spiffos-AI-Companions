@@ -31,6 +31,10 @@ public class FarmController : MonoBehaviour
 
 		public float GrowRadius;
 
+		public float GrowRadiusVines;
+
+		public float ColliderRadius;
+
 		public bool NeedsCultivated;
 
 		public Heightmap.Biome Biome;
@@ -125,7 +129,7 @@ public class FarmController : MonoBehaviour
 
 	private int _seedAmountToTake;
 
-	private readonly Collider[] _spacingBuffer = new Collider[64];
+	private readonly Collider[] _spacingBuffer = new Collider[128];
 
 	private readonly Collider[] _dropBuffer = new Collider[64];
 
@@ -1037,6 +1041,8 @@ public class FarmController : MonoBehaviour
 				SeedPrefabName = text,
 				PlantPrefab = prefab,
 				GrowRadius = component.m_growRadius,
+				GrowRadiusVines = component.m_growRadiusVines,
+				ColliderRadius = MeasurePlantColliderRadius(prefab, component),
 				NeedsCultivated = component.m_needCultivatedGround,
 				Biome = component.m_biome
 			};
@@ -1582,10 +1588,10 @@ public class FarmController : MonoBehaviour
 	private bool FindPlantPositionInZone(SeedPlantInfo info, FarmZone zone, out Vector3 result)
 	{
 		result = Vector3.zero;
-		float num = Mathf.Max(PlantSpacing, info.GrowRadius);
+		float num = OfflineCompanionsAI.FarmSpacing.GridStep(PlantSpacing, info.GrowRadius, info.ColliderRadius);
 		float halfSize = zone.HalfSize;
-		float num2 = Mathf.Ceil((0f - halfSize) / num) * num;
-		float num3 = Mathf.Floor(halfSize / num) * num;
+		int gridCount = Mathf.Max(1, Mathf.FloorToInt((halfSize * 2f + 0.001f) / num) + 1);
+		float num2 = -0.5f * (float)(gridCount - 1) * num;
 		bool flag = false;
 		PlantOrder plantOrder = GetPlantOrder(zone);
 		int num4 = 0;
@@ -1596,10 +1602,12 @@ public class FarmController : MonoBehaviour
 		int num9 = 0;
 		int num10 = 0;
 		_plantCandidates.Clear();
-		for (float num11 = num2; num11 <= num3; num11 += num)
+		for (int ix = 0; ix < gridCount; ix++)
 		{
-			for (float num12 = num2; num12 <= num3; num12 += num)
+			float num11 = num2 + (float)ix * num;
+			for (int iz = 0; iz < gridCount; iz++)
 			{
+				float num12 = num2 + (float)iz * num;
 				num4++;
 				Vector3 vector = zone.LocalToWorld(num11, num12);
 				if (!ZoneSystem.instance.GetGroundHeight(vector, out var height))
@@ -1623,23 +1631,12 @@ public class FarmController : MonoBehaviour
 					num6++;
 					continue;
 				}
-				int num13 = Physics.OverlapSphereNonAlloc(vector, info.GrowRadius * 0.5f, _spacingBuffer, _spaceMask);
-				bool flag2 = false;
-				for (int i = 0; i < num13; i++)
-				{
-					Collider collider = _spacingBuffer[i];
-					if (collider.GetComponent<Plant>() != null || collider.GetComponent<Pickable>() != null || collider.GetComponent<Piece>() != null)
-					{
-						flag2 = true;
-						break;
-					}
-				}
-				if (flag2)
+				if (IsBlockedByPlantOrPickable(vector, info))
 				{
 					num6++;
 					continue;
 				}
-				if (NoSunOrRoom(vector, info.GrowRadius))
+				if (NoSunOrRoom(vector, info))
 				{
 					num9++;
 					continue;
@@ -1689,7 +1686,7 @@ public class FarmController : MonoBehaviour
 		{
 			_plantOrders.Remove(ZoneKey(zone));
 		}
-		Log($"FindPlantPositionInZone: cells={num4} noHeight={num8} noBiome={num7} " + $"noCultivated={num5} blocked={num6} roofOrWall={num9} cantReach={num10} found={flag} " + $"seed=\"{info.SeedPrefabName}\" needsCultivated={info.NeedsCultivated} zone={zone.Center:F1}");
+		Log($"FindPlantPositionInZone: cells={num4} step={num:F2} growR={info.GrowRadius:F2} colR={info.ColliderRadius:F2} noHeight={num8} noBiome={num7} " + $"noCultivated={num5} blocked={num6} roofOrWall={num9} cantReach={num10} found={flag} " + $"seed=\"{info.SeedPrefabName}\" needsCultivated={info.NeedsCultivated} zone={zone.Center:F1}");
 		return flag;
 	}
 
@@ -1940,15 +1937,10 @@ public class FarmController : MonoBehaviour
 			Log("No seeds left — cannot plant");
 			return;
 		}
-		int num2 = Physics.OverlapSphereNonAlloc(pos, info.GrowRadius * 0.5f, _spacingBuffer, _spaceMask);
-		for (int i = 0; i < num2; i++)
+		if (!HasPlantingSpace(pos, info))
 		{
-			Collider collider = _spacingBuffer[i];
-			if (collider != null && (collider.GetComponent<Plant>() != null || collider.GetComponent<Pickable>() != null || collider.GetComponent<Piece>() != null))
-			{
-				Log($"Something was planted at {pos:F1} meanwhile — picking another spot");
-				return;
-			}
+			Log($"Planting spot {pos:F1} no longer has room — picking another spot");
+			return;
 		}
 		RemoveItemByPrefab(inventory, info.SeedPrefabName, 1);
 		MHR_SeedRules.OnPlanted(this, info.SeedPrefabName);
@@ -1956,6 +1948,7 @@ public class FarmController : MonoBehaviour
 		TerrainModifier.SetTriggerOnPlaced(trigger: true);
 		GameObject gameObject = UnityEngine.Object.Instantiate(info.PlantPrefab, pos, quaternion);
 		TerrainModifier.SetTriggerOnPlaced(trigger: false);
+		Physics.SyncTransforms();
 		Piece component = gameObject.GetComponent<Piece>();
 		if (component != null)
 		{
@@ -2059,13 +2052,209 @@ public class FarmController : MonoBehaviour
 		return false;
 	}
 
-	private bool NoSunOrRoom(Vector3 p, float growRadius)
+	private static float MeasurePlantColliderRadius(GameObject prefab, Plant plant)
+	{
+		float best = MeasurePrefabHorizontalRadius(prefab, 1f);
+		if (plant != null && plant.m_grownPrefabs != null)
+		{
+			float maxScale = Mathf.Clamp(plant.m_maxScale, 1f, 1.5f);
+			for (int i = 0; i < plant.m_grownPrefabs.Length; i++)
+			{
+				GameObject grown = plant.m_grownPrefabs[i];
+				if (grown != null && grown.GetComponent<Pickable>() != null)
+				{
+					float r = MeasurePrefabHorizontalRadius(grown, maxScale);
+					if (r > best)
+					{
+						best = r;
+					}
+				}
+			}
+		}
+		return best;
+	}
+
+	private static float MeasurePrefabHorizontalRadius(GameObject prefab, float rootScale)
+	{
+		if (prefab == null)
+		{
+			return 0f;
+		}
+		float best = 0f;
+		Collider[] cols = prefab.GetComponentsInChildren<Collider>(includeInactive: false);
+		if (cols == null)
+		{
+			return 0f;
+		}
+		for (int i = 0; i < cols.Length; i++)
+		{
+			Collider c = cols[i];
+			if (c == null || !c.enabled)
+			{
+				continue;
+			}
+			float r = GetColliderHorizontalRadius(c, prefab.transform) * rootScale;
+			if (r > best)
+			{
+				best = r;
+			}
+		}
+		return best;
+	}
+
+	private static float GetColliderHorizontalRadius(Collider col, Transform root)
+	{
+		if (col == null)
+		{
+			return 0f;
+		}
+		Transform t = col.transform;
+		Vector3 relPos = Vector3.zero;
+		Vector3 scale = Vector3.one;
+		if (root != null)
+		{
+			Transform cur = t;
+			int guard = 0;
+			while (cur != null && cur != root && guard++ < 16)
+			{
+				relPos = Vector3.Scale(relPos, cur.localScale) + cur.localPosition;
+				scale = Vector3.Scale(scale, cur.localScale);
+				cur = cur.parent;
+			}
+			relPos = Vector3.Scale(relPos, root.localScale);
+			scale = Vector3.Scale(scale, root.localScale);
+		}
+		float sx = Mathf.Abs(scale.x);
+		float sz = Mathf.Abs(scale.z);
+		float maxXZ = Mathf.Max(sx, sz);
+
+		Vector3 center = Vector3.zero;
+		float localRad = 0f;
+
+		if (col is SphereCollider sc)
+		{
+			center = Vector3.Scale(sc.center, scale);
+			localRad = sc.radius * maxXZ;
+		}
+		else if (col is CapsuleCollider cc)
+		{
+			center = Vector3.Scale(cc.center, scale);
+			if (cc.direction == 1)
+			{
+				localRad = cc.radius * maxXZ;
+			}
+			else
+			{
+				float axisScale = (cc.direction == 0) ? sx : sz;
+				localRad = Mathf.Max(cc.radius * maxXZ, cc.height * 0.5f * axisScale);
+			}
+		}
+		else if (col is BoxCollider bc)
+		{
+			center = Vector3.Scale(bc.center, scale);
+			float hx = bc.size.x * 0.5f * sx;
+			float hz = bc.size.z * 0.5f * sz;
+			localRad = Mathf.Sqrt(hx * hx + hz * hz);
+		}
+		else if (col is MeshCollider mc && mc.sharedMesh != null)
+		{
+			Bounds b = mc.sharedMesh.bounds;
+			center = Vector3.Scale(b.center, scale);
+			float hx = b.extents.x * sx;
+			float hz = b.extents.z * sz;
+			localRad = Mathf.Sqrt(hx * hx + hz * hz);
+		}
+		else if (col.gameObject.scene.IsValid())
+		{
+			Bounds b = col.bounds;
+			return Mathf.Sqrt(b.extents.x * b.extents.x + b.extents.z * b.extents.z);
+		}
+
+		Vector3 totalOffset = relPos + center;
+		float offsetXZ = Mathf.Sqrt(totalOffset.x * totalOffset.x + totalOffset.z * totalOffset.z);
+		return offsetXZ + localRad;
+	}
+
+	private bool HasPlantingSpace(Vector3 p, SeedPlantInfo info)
+	{
+		return !IsBlockedByPlantOrPickable(p, info) && !NoSunOrRoom(p, info);
+	}
+
+	private bool IsBlockedByPlantOrPickable(Vector3 p, SeedPlantInfo info)
+	{
+		// 1. Direct OverlapSphere check matching Valheim's Plant.HaveGrowSpace() against nearby plants/pickables
+		float directRadius = OfflineCompanionsAI.FarmSpacing.ObstacleCheckRadius(info.GrowRadius);
+		int directHits = Physics.OverlapSphereNonAlloc(p, directRadius, _spacingBuffer, _spaceMask);
+		for (int i = 0; i < directHits; i++)
+		{
+			Collider col = _spacingBuffer[i];
+			if (col != null && (col.GetComponentInParent<Plant>() != null || col.GetComponentInParent<Pickable>() != null))
+			{
+				return true;
+			}
+		}
+
+		// 2. Tight neighbor check (immediate crops) + wider scan (nearby tree saplings up to 3m grow radius)
+		float tightRadius = OfflineCompanionsAI.FarmSpacing.GridStep(0f, info.GrowRadius, info.ColliderRadius);
+		if (HasTooClosePlantOrPickable(p, info, tightRadius))
+		{
+			return true;
+		}
+		float wideRadius = OfflineCompanionsAI.FarmSpacing.NeighborScanRadius(info.GrowRadius, info.ColliderRadius);
+		if (wideRadius > tightRadius + 0.05f && HasTooClosePlantOrPickable(p, info, wideRadius))
+		{
+			return true;
+		}
+		return false;
+	}
+
+	private bool HasTooClosePlantOrPickable(Vector3 p, SeedPlantInfo info, float scanRadius)
+	{
+		int hits = Physics.OverlapSphereNonAlloc(p, scanRadius, _spacingBuffer, _spaceMask);
+		for (int i = 0; i < hits; i++)
+		{
+			Collider col = _spacingBuffer[i];
+			if (col == null)
+			{
+				continue;
+			}
+			Plant otherPlant = col.GetComponentInParent<Plant>();
+			if (otherPlant != null)
+			{
+				float otherColRad = GetColliderHorizontalRadius(col, otherPlant.transform);
+				float minDist = OfflineCompanionsAI.FarmSpacing.MutualPlantDistance(
+					info.GrowRadius, info.ColliderRadius,
+					otherPlant.m_growRadius, otherColRad);
+				if (Vector3.Distance(p, otherPlant.transform.position) < minDist)
+				{
+					return true;
+				}
+				continue;
+			}
+			Pickable otherPickable = col.GetComponentInParent<Pickable>();
+			if (otherPickable != null)
+			{
+				float otherColRad = GetColliderHorizontalRadius(col, otherPickable.transform);
+				float minDist = OfflineCompanionsAI.FarmSpacing.MutualPlantDistance(
+					info.GrowRadius, info.ColliderRadius,
+					info.GrowRadius, otherColRad);
+				if (Vector3.Distance(p, otherPickable.transform.position) < minDist)
+				{
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	private bool NoSunOrRoom(Vector3 p, SeedPlantInfo info)
 	{
 		if (Physics.Raycast(p + Vector3.up * 0.1f, Vector3.up, 100f, _roofMask))
 		{
 			return true;
 		}
-		int num = Physics.OverlapSphereNonAlloc(p, growRadius, _spacingBuffer, _spaceMask);
+		float checkRadius = OfflineCompanionsAI.FarmSpacing.ObstacleCheckRadius(info.GrowRadius);
+		int num = Physics.OverlapSphereNonAlloc(p, checkRadius, _spacingBuffer, _spaceMask);
 		for (int i = 0; i < num; i++)
 		{
 			Collider collider = _spacingBuffer[i];
@@ -2074,13 +2263,25 @@ public class FarmController : MonoBehaviour
 				return true;
 			}
 		}
+		if (info.GrowRadiusVines > 0f)
+		{
+			int vineHits = Physics.OverlapSphereNonAlloc(p, info.GrowRadiusVines + OfflineCompanionsAI.FarmSpacing.ObstacleMargin, _spacingBuffer, _spaceMask);
+			for (int j = 0; j < vineHits; j++)
+			{
+				Collider collider2 = _spacingBuffer[j];
+				if (collider2 != null && collider2.GetComponentInParent<Vine>() != null)
+				{
+					return true;
+				}
+			}
+		}
 		return false;
 	}
 
 	private bool FindPlantPosition(SeedPlantInfo info, out Vector3 result)
 	{
 		result = Vector3.zero;
-		float num = Mathf.Max(PlantSpacing, info.GrowRadius);
+		float num = OfflineCompanionsAI.FarmSpacing.GridStep(PlantSpacing, info.GrowRadius, info.ColliderRadius);
 		float scanRadius = ScanRadius;
 		Vector3 position = transform.position;
 		float num2 = Mathf.Floor(position.x / num) * num;
@@ -2106,18 +2307,7 @@ public class FarmController : MonoBehaviour
 				{
 					continue;
 				}
-				int num10 = Physics.OverlapSphereNonAlloc(vector, info.GrowRadius * 0.5f, _spacingBuffer, _spaceMask);
-				bool flag = false;
-				for (int k = 0; k < num10; k++)
-				{
-					Collider collider = _spacingBuffer[k];
-					if (collider.GetComponent<Plant>() != null || collider.GetComponent<Pickable>() != null || collider.GetComponent<Piece>() != null)
-					{
-						flag = true;
-						break;
-					}
-				}
-				if (flag || NoSunOrRoom(vector, info.GrowRadius) || KnownUnreachable(vector))
+				if (!HasPlantingSpace(vector, info) || KnownUnreachable(vector))
 				{
 					continue;
 				}
